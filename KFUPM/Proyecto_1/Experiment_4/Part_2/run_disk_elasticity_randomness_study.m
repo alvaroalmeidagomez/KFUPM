@@ -4,12 +4,13 @@ function results = run_disk_elasticity_randomness_study(Nlevels)
 % Dhahran, Saudi Arabia -- IRC for Industrial Nuclear Energy
 % =========================================================================
 % Vertex-based stationary elasticity: random versus regular interior meshes.
+% Pure Dirichlet boundary conditions on the entire disk boundary.
 % Compatible with MATLAB R2017b. Save under this exact function filename.
 %
 % Run interactively:
-%   results = run_disk_elasticity_experiment;
+%   results = run_disk_elasticity_randomness_study;
 % Or supply target node counts:
-%   results = run_disk_elasticity_experiment([100 400 1600]);
+%   results = run_disk_elasticity_randomness_study([100 400 1600]);
 % A scalar N runs up to three levels: max(30,round(N/4)), max(30,round(N/2)), N.
 % Repeated counts are removed. At N=30 only one level is available (p = NaN).
 % Every free system is solved with pinv(full(KFF)); plots are always displayed.
@@ -21,13 +22,12 @@ function results = run_disk_elasticity_randomness_study(Nlevels)
 % Complete interior squares have identical bottom-left to top-right diagonals,
 % imposed as constraints in the Delaunay triangulation.
 % Boundary count is approximately 10 percent of the TARGET count, rounded up
-% to an even number, at least 4, to include both boundary-condition interfaces.
+% to an even number, at least 4. All boundary vertices are Dirichlet.
 %
-% The computational domain is the inscribed boundary polygon. Manufactured
-% traction is integrated on its upper straight edges as sigma_exact*n_edge,
-% using two-point Gauss quadrature and linear endpoint test values. No endpoint
-% weight is reassigned when the other endpoint is Dirichlet. Body-force weights
-% and the vertex-based stiffness/reconstruction are retained from the input.
+% The computational domain is the inscribed boundary polygon.
+% Pure Dirichlet conditions are imposed on every boundary vertex.
+% No Neumann boundary edges or traction contributions are included.
+% Body-force weights and vertex-based stiffness/reconstruction are retained.
 %
 % Exact fields (small strain, two-dimensional isotropic constitutive law):
 %   u = [x^2+y^2; 2*x*y]
@@ -127,6 +127,7 @@ disp('========================================================================='
     Nregular = zeros(numberOfLevels,numberOfMixes);
     Nrandom = zeros(numberOfLevels,numberOfMixes);
     hValues = NaN(numberOfLevels,numberOfMixes);
+    diagnosticValues = NaN(numberOfLevels,numberOfMixes,3);
     rows = zeros(numberOfLevels*numberOfMixes*nMetrics,11);
     row = 0;
 
@@ -163,6 +164,10 @@ disp('========================================================================='
             Nregular(level,mix) = nReg;
             Nrandom(level,mix) = nRand;
             hValues(level,mix) = mesh.h;
+            diagnosticValues(level,mix,1) = sqrt(sum(mesh.vertexWeights .* ...
+                sol.exactSampleReconstructionError.^2));
+            diagnosticValues(level,mix,2) = sol.residuals.solver.norm2;
+            diagnosticValues(level,mix,3) = sol.residuals.analytical.norm2;
             results.levels(level).mixtures(mix).randomPercent = pct;
             results.levels(level).mixtures(mix).mesh = mesh;
             results.levels(level).mixtures(mix).solution = sol;
@@ -185,6 +190,21 @@ disp('========================================================================='
     results.comparison.regularInteriorNodes = Nregular;
     results.comparison.randomInteriorNodes = Nrandom;
     results.comparison.h = hValues;
+    results.comparison.diagnostics = diagnosticValues;
+    diagnosticRows = zeros(numberOfLevels*numberOfMixes,6);
+    diagnosticRow = 0;
+    for level = 1:numberOfLevels
+        for mix = 1:numberOfMixes
+            diagnosticRow = diagnosticRow+1;
+            diagnosticRows(diagnosticRow,:) = [Nlevels(level), ...
+                Nactual(level,mix),percentages(mix), ...
+                reshape(diagnosticValues(level,mix,:),1,3)];
+        end
+    end
+    results.comparison.diagnosticTable = array2table(diagnosticRows, ...
+        'VariableNames',{'Ntarget','Nactual','RandomPercent', ...
+        'ExactGradientNodalL2','DiscreteFreeResidualL2', ...
+        'ExactFreeResidualL2'});
     metricLabels = metricNames(rows(:,7))';
     metricLabels = metricLabels(:);
     results.comparison.table = table(rows(:,1),rows(:,2),rows(:,3), ...
@@ -209,6 +229,28 @@ disp('========================================================================='
             colorbar;
         end
     end
+    % Additional figure: three nodal L2 diagnostics versus randomness and N.
+    figure('Color','w','Name','Gradient consistency and free residuals', ...
+        'NumberTitle','off','Units','normalized', ...
+        'OuterPosition',[0.02 0.05 0.96 0.9]);
+    diagnosticTitles = {'Exact displacement: discrete gradient error', ...
+        'Discrete solution: free residual', ...
+        'Exact solution: free residual'};
+    for k = 1:3
+        subplot(1,3,k);
+        Z = diagnosticValues(:,:,k);
+        imagesc(percentages,1:numberOfLevels,Z);
+        set(gca,'YTick',1:numberOfLevels,'YTickLabel',Nlevels, ...
+            'YDir','normal','XTick',0:10:100);
+        xlabel('Random interior points (%)');
+        ylabel('Target number of nodes');
+        title(diagnosticTitles{k});
+        colorbar;
+        axis tight;
+    end
+    disp(results.comparison.diagnosticTable);
+    writetable(results.comparison.diagnosticTable, ...
+        'Randomness_Elasticity_Diagnostics.csv');
     save('Randomness_Elasticity_Results.mat','results','-v7.3');
     writetable(results.comparison.table,'Randomness_Elasticity_Comparison.csv');
     fprintf('\nSaved MAT results and CSV comparison table.\n');
@@ -466,9 +508,8 @@ function mesh = prepare_mesh(P,constraintEdges)
     boundaryEdges = freeBoundary(DT);
     isBoundary = false(n,1);
     isBoundary(unique(boundaryEdges(:))) = true;
-    tol = 1e-12;
-    isDirichlet = isBoundary & (P(:,2) <= tol);
-    isNeumann = isBoundary & (P(:,2) > tol);
+    isDirichlet = isBoundary;
+    isNeumann = false(n,1);
     [V,A,triangleAreas,neumannEdges] = compute_vertex_weights( ...
         P,T,boundaryEdges,isNeumann);
     E = unique(sort([T(:,[1 2]);T(:,[2 3]);T(:,[3 1])],2),'rows');
@@ -497,59 +538,15 @@ end
 
 
 function [V,A,triangleAreas,neumannEdges] = compute_vertex_weights( ...
-    P,T,boundaryEdges,isNeumann)
-% Each triangle contributes one third of its area to each vertex.
-% The even boundary count places vertices at both mixed-BC interfaces.
-% Thus no boundary edge crosses an interface; select upper edges by endpoints.
+    P,T,boundaryEdges,isNeumann) %#ok<INUSD>
+% Pure Dirichlet: only area-based nodal quadrature weights are needed.
     n = size(P,1);
     e1 = P(T(:,2),:)-P(T(:,1),:);
     e2 = P(T(:,3),:)-P(T(:,1),:);
     triangleAreas = 0.5*abs(e1(:,1).*e2(:,2)-e1(:,2).*e2(:,1));
     V = accumarray(T(:),repmat(triangleAreas/3,3,1),[n,1],@sum,0);
-    endpointY = P(boundaryEdges(:,1),2);
-    otherY = P(boundaryEdges(:,2),2);
-    upperEdges = endpointY >= -1e-12 & otherY >= -1e-12 & ...
-        (isNeumann(boundaryEdges(:,1)) | isNeumann(boundaryEdges(:,2)));
-    neumannEdges = boundaryEdges(upperEdges,:);
     A = zeros(n,1);
-    for e = 1:size(neumannEdges,1)
-        vertices = neumannEdges(e,:);
-        lengthEdge = norm(P(vertices(2),:)-P(vertices(1),:));
-        A(vertices) = A(vertices)+lengthEdge/2;
-    end
-% A includes the half weights at interface nodes. Their test values are zero;
-% their load entries disappear when restricting to free DOFs, not by doubling
-% their neighbours' weights. Actual vector traction loads are integrated below.
-end
-
-
-function boundaryLoad = integrate_neumann_load(mesh,lambda,mu)
-% Exact degree-two endpoint-weighted traction quadrature on polygon edges.
-    P = mesh.points;
-    boundaryLoad = zeros(size(P));
-    quadraturePoints = 0.5+[-1,1]/(2*sqrt(3));
-    for e = 1:size(mesh.neumannEdges,1)
-        vertices = mesh.neumannEdges(e,:);
-        a = P(vertices(1),:);
-        b = P(vertices(2),:);
-        tangent = b-a;
-        edgeLength = norm(tangent);
-        normal = [tangent(2);-tangent(1)]/edgeLength;
-        if dot(normal,0.5*(a+b).') < 0
-            normal = -normal; % Outward for an origin-containing polygon.
-        end
-        for q = 1:2
-            s = quadraturePoints(q);
-            point = (1-s)*a+s*b;
-            sigma = [4*(lambda+mu)*point(1),4*mu*point(2); ...
-                     4*mu*point(2),4*(lambda+mu)*point(1)];
-            traction = (sigma*normal).';
-            boundaryLoad(vertices(1),:) = boundaryLoad(vertices(1),:) + ...
-                (edgeLength/2)*(1-s)*traction;
-            boundaryLoad(vertices(2),:) = boundaryLoad(vertices(2),:) + ...
-                (edgeLength/2)*s*traction;
-        end
-    end
+    neumannEdges = zeros(0,2);
 end
 
 
@@ -562,7 +559,7 @@ function sol = solve_discrete_problem(mesh,lambda,mu)
     y = P(:,2);
     Uexact = [x.^2+y.^2,2*x.*y];
     f = [(-4*lambda-8*mu)*ones(n,1),zeros(n,1)];
-    boundaryLoad = integrate_neumann_load(mesh,lambda,mu);
+    boundaryLoad = zeros(n,2); % Pure Dirichlet: no Neumann traction.
     bNode = bsxfun(@times,mesh.vertexWeights,f)+boundaryLoad;
     b = reshape(bNode.',[],1);
     D = find(mesh.isDirichlet);
@@ -1062,12 +1059,10 @@ function plot_meshes(meshRand,meshEq)
     hold on;
     plot(meshRand.points(meshRand.isDirichlet,1), ...
          meshRand.points(meshRand.isDirichlet,2),'r.','MarkerSize',10);
-    plot(meshRand.points(meshRand.isNeumann,1), ...
-         meshRand.points(meshRand.isNeumann,2),'b.','MarkerSize',10);
     axis equal tight;
     title('Random point distribution');
     xlabel('x'); ylabel('y');
-   legend('Delaunay edges', '\Gamma_D', '\Gamma_N', 'Location', 'southoutside');
+   legend('Delaunay edges', '\Gamma_D', 'Location', 'southoutside');
 
     subplot(1,2,2);
     triplot(meshEq.triangles,meshEq.points(:,1),meshEq.points(:,2), ...
@@ -1075,12 +1070,10 @@ function plot_meshes(meshRand,meshEq)
     hold on;
     plot(meshEq.points(meshEq.isDirichlet,1), ...
          meshEq.points(meshEq.isDirichlet,2),'r.','MarkerSize',10);
-    plot(meshEq.points(meshEq.isNeumann,1), ...
-         meshEq.points(meshEq.isNeumann,2),'b.','MarkerSize',10);
     axis equal tight;
     title('Regular point distribution');
     xlabel('x'); ylabel('y');
-    legend('Delaunay edges','\Gamma_D','\Gamma_N','Location','southoutside');
+    legend('Delaunay edges','\Gamma_D','Location','southoutside');
 end
 
 

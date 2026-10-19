@@ -1,72 +1,79 @@
-function results = run_disk_elasticity_randomness_study(Nlevels)
+function results = run_square_elasticity_affine_experiment(Nlevels)
 % =========================================================================
 % Developed at King Fahd University of Petroleum and Minerals (KFUPM)
 % Dhahran, Saudi Arabia -- IRC for Industrial Nuclear Energy
 % =========================================================================
-% Vertex-based stationary elasticity with Dirichlet data on the FULL boundary.
-% Compatible with MATLAB R2017b. Save as:
-%   run_disk_elasticity_randomness_study.m
+% Vertex-based stationary elasticity: random versus regular interior meshes.
+% Compatible with MATLAB R2017b. Save under this exact function filename.
 %
 % Run interactively:
-%   results = run_disk_elasticity_randomness_study;
+%   results = run_square_elasticity_affine_experiment;
 % Or supply target node counts:
-%   results = run_disk_elasticity_randomness_study([100 400 1600]);
+%   results = run_square_elasticity_affine_experiment([100 400 1600]);
 % A scalar N runs up to three levels: max(30,round(N/4)), max(30,round(N/2)), N.
-% Repeated counts are removed. Every free system uses pinv(full(KFF)).
+% Repeated counts are removed. At N=30 only one level is available (p = NaN).
+% Every free system is solved with pinv(full(KFF)); plots are always displayed.
 % Dense pseudoinverses become expensive as node counts increase.
 %
-% Twenty percentages from 0 to 100 specify the random fraction of INTERIOR
-% points. Every mixture at a level has the same equally spaced polygonal
-% boundary and the same actual total node count. The regular interior is a
-% Cartesian lattice; its count can differ slightly from the target count.
-% All mixtures use unconstrained Delaunay triangulation. No interior diagonal
-% constraints are imposed. Boundary count is approximately 10 percent of the
-% target, rounded up to an even number and at least four, as in the input.
+% The regular family uses a Cartesian lattice in the interior and a transition
+% to the same equally spaced square boundary as the random family. The actual
+% regular node count may differ slightly from its target to retain the lattice.
+% Complete interior squares have identical bottom-left to top-right diagonals,
+% imposed as constraints in the Delaunay triangulation.
+% Boundary count is approximately 10 percent of the TARGET count, rounded up
+% to a multiple of four, with at least the four corner vertices included.
 %
-% Boundary conditions: Gamma_D = the entire polygon boundary; Gamma_N is empty.
-% At EVERY boundary vertex, both displacement components equal u_exact.
-% Only interior degrees of freedom are free. No boundary traction is prescribed
-% or integrated; the load vector contains the weighted body force only.
-% Nonzero Dirichlet values enter the reduced right-hand side through -K_FD*u_D.
-% Boundary entries of K*u-b are reactions, not free equilibrium residuals.
-% Legacy Neumann-related mesh fields and boundaryTractionLoad are kept empty
-% or zero for output compatibility; they do not impose a traction condition.
+% The computational domain is the unit square. Homogeneous body force and
+% prescribed exact displacement on the entire boundary are used.
+% No Neumann boundary conditions or traction integrals are present.
 %
-% Exact fields (small strain, two-dimensional isotropic constitutive law):
-%   u = [x^2+y^2; 2*x*y]
-%   epsilon = [2*x, 2*y; 2*y, 2*x]
-%   sigma = [4*(lambda+mu)*x, 4*mu*y; 4*mu*y, 4*(lambda+mu)*x]
-%   f = [-4*lambda-8*mu; 0]. Default lambda=2, mu=1.
-% No plane-stress parameter reduction is applied.
+% Affine manufactured solution: u_ex(z) = A*z + b,
+% A = [sqrt(3)/2,-1/2;1/2,sqrt(3)/2], b = [0.10;-0.05].
+% Here A is the displacement gradient, not a finite rotation displacement
+% A*z-z. Strain = (A+A')/2 and stress are spatially constant, so f=0.
+% Pure Dirichlet boundary: Gamma_D = boundary(Omega), Gamma_N = empty.
+% The plotted deformation is z+u_ex(z).
 %
-% Nodal displacement errors use Euclidean norms; tensor errors use the full
-% Frobenius norm, including both off-diagonal entries. Weighted L2 denotes
+% Nodal displacement errors use vector Euclidean norms. Tensor errors use the
+% full Frobenius norm, including both off-diagonal entries. Weighted L2 denotes
 % sqrt(sum_a V_a*error_a^2), a nodal quadrature norm, not an exact integral.
-% Relative errors divide by the corresponding nonzero exact field norm.
+% True relative errors divide by the corresponding nonzero exact field norm.
 % h is the maximum Delaunay edge length on each actual triangulation.
-% The original stiffness, body-force weights and gradient reconstruction are
-% retained, including contributions from boundary vertices.
+% p_obs = log(E_coarse/E_fine)/log(h_coarse/h_fine), computed separately for each
+% family, for both weighted L2 and maximum errors. Invalid orders are NaN.
+% Random rates use one seeded realization per level; they can fluctuate.
+% Observed orders may be negative; no positive convergence rate is assumed.
 %
-% Full fields, free residuals and gradient component/group tables are stored
-% for EVERY level and mixture in results.levels(level).mixtures(mix).solution.
-% Comparison arrays and the summary table are in results.comparison.
-% Four heatmap figures display all levels and all 20 mixtures.
-% Outputs in the current MATLAB folder:
-%   Randomness_Elasticity_Results.mat
-%   Randomness_Elasticity_Comparison.csv
+% Free equilibrium residuals K*u-b and K*u_exact-b are stored separately.
+% Relative residuals use norm(b_F-K_FD*u_D), without an added constant.
+% Raw nodal force residuals are not pointwise strong-form PDE residuals.
+% Displacement-gradient reconstruction errors on exact samples are also stored.
+% Gradient comparison uses E_G = G_h - grad(u_exact), with G_ij = d_j u_i.
+% Diagonal errors group E11,E22; off-diagonal errors group E12,E21. The console
+% reports each component and each group at EVERY level, for both mesh families.
+% Component tables contain mean absolute, maximum absolute, weighted L2 and
+% relative L2 errors; group tables use Euclidean norms of the selected entries.
+% Signed nodal components are stored in solution.gradientComponentErrors,
+% in the order G11,G22,G12,G21. Summary tables are retained with each solution
+% and in results.convergence.<family>.gradientErrorTable.
+%
+% Figures use the finest level. Full fields and diagnostics from EVERY level
+% are retained in results.levels. Tables are in results.convergence.
+% The function saves results to Data_files.mat in the current MATLAB folder.
+
 
     clc;
     close all;
-
-    disp('=========================================================================');
-    disp('Developed at King Fahd University of Petroleum and Minerals (KFUPM)');
-    disp('Dhahran, Saudi Arabia');
-    disp('IRC for Industrial Nuclear Energy');
-    disp('Full Dirichlet boundary conditions');
-    disp('=========================================================================');
+    
+disp('=========================================================================');
+disp('Developed at King Fahd University of Petroleum and Minerals (KFUPM)');
+disp('Dhahran, Saudi Arabia');
+disp('IRC for Industrial Nuclear Energy');
+disp('=========================================================================');
 
     if nargin < 1
-        disp('KFUPM -- Vertex-based elasticity: random and regular mixtures');
+        clc;
+        disp('KFUPM -- Vertex-based elasticity: random and regular meshes');
         while true
             textN = input(['Enter target counts, e.g. [100 400 1600], ' ...
                            'or a finest count N >= 30: '], 's');
@@ -93,7 +100,7 @@ function results = run_disk_elasticity_randomness_study(Nlevels)
         Nlevels = [max(30,round(finest/4)), max(30,round(finest/2)), finest];
     end
     Nlevels = unique(Nlevels); % Ascending target counts.
-    lambda = 2;
+    lambda = 1;
     mu = 1;
     numberOfLevels = numel(Nlevels);
     results.parameters.targetNodeCounts = Nlevels;
@@ -103,138 +110,69 @@ function results = run_disk_elasticity_randomness_study(Nlevels)
     results.parameters.useMoorePenrose = true;
     results.parameters.deformationScale = 1;
     results.parameters.hDefinition = 'Maximum unique Delaunay edge length';
-    results.parameters.boundaryCondition = 'Dirichlet on the entire boundary';
-    results.parameters.boundaryLoadRule = 'No prescribed traction; body force only';
+    results.parameters.boundaryLoadRule = 'No Neumann load; full Dirichlet boundary';
     results.parameters.randomSeed = 1;
-    results.parameters.regularMesh = 'Cartesian interior, unconstrained Delaunay, polygon boundary';
+    results.parameters.regularMesh = 'Cartesian interior, fixed diagonals, square boundary';
+    results.parameters.A = [sqrt(3)/2,-1/2;1/2,sqrt(3)/2];
+    results.parameters.b = [0.10;-0.05];
+    results.parameters.domain = '[0,1] x [0,1]';
     rng(1,'twister');
-
-    percentages = linspace(0,100,20);
-    numberOfMixes = numel(percentages);
-    metricNames = {'displacement','strain','stress','gradient', ...
-                   'gradientDiagonal','gradientOffDiagonal'};
-    nMetrics = numel(metricNames);
-    values = NaN(numberOfLevels,numberOfMixes,nMetrics,4);
-    Nactual = zeros(numberOfLevels,numberOfMixes);
-    Nregular = zeros(numberOfLevels,numberOfMixes);
-    Nrandom = zeros(numberOfLevels,numberOfMixes);
-    hValues = NaN(numberOfLevels,numberOfMixes);
-    rows = zeros(numberOfLevels*numberOfMixes*nMetrics,11);
-    row = 0;
 
     for level = 1:numberOfLevels
         Ntarget = Nlevels(level);
-        Nboundary = max(4,2*ceil(round(0.10*Ntarget)/2));
-        theta = (0:Nboundary-1)'*(2*pi/Nboundary);
-        boundaryPoints = [cos(theta),sin(theta)];
-        [Pregular,regularInfo] = make_regular_point_set(Ntarget,boundaryPoints);
-        regularInterior = Pregular(Nboundary+1:end,:);
-        nInterior = size(regularInterior,1);
-        fprintf('\nLEVEL %d/%d: target N = %d, interior = %d\n', ...
-            level,numberOfLevels,Ntarget,nInterior);
-        for mix = 1:numberOfMixes
-            pct = percentages(mix);
-            nRand = round(nInterior*pct/100);
-            nReg = nInterior-nRand;
-            % Nested random permutation: same regular subset for all mixtures.
-            % Use a reproducible independent stream for each level.
-            rng(1000+level,'twister');
-            order = randperm(nInterior);
-            selectedRegular = regularInterior(order(1:nReg),:);
-            rng(100000+1000*level+mix,'twister');
-            randomInterior = generate_random_interior(nRand,boundaryPoints, ...
-                selectedRegular,regularInfo.gridSpacing);
-            P = [boundaryPoints;selectedRegular;randomInterior];
-            % Use the same unconstrained Delaunay rule for every mixture.
-            % Cartesian points remain regular; diagonal orientations may vary.
-            % Avoid intersecting/near-coincident interior constraint edges.
-            mesh = prepare_mesh(P);
-            mesh.targetNodeCount = Ntarget;
-            sol = solve_discrete_problem(mesh,lambda,mu);
-            Nactual(level,mix) = size(P,1);
-            Nregular(level,mix) = nReg;
-            Nrandom(level,mix) = nRand;
-            hValues(level,mix) = mesh.h;
-            results.levels(level).mixtures(mix).randomPercent = pct;
-            results.levels(level).mixtures(mix).mesh = mesh;
-            results.levels(level).mixtures(mix).solution = sol;
-            fprintf('  Random %5.1f%%: N=%d, regular=%d, random=%d, h=%.3e\n', ...
-                pct,size(P,1),nReg,nRand,mesh.h);
-            fprintf('    Dirichlet boundary vertices = %d; free interior vertices = %d\n', ...
-                numel(sol.dirichletVertices),numel(sol.freeVertices));
-            for k = 1:nMetrics
-                st = sol.errors.(metricNames{k});
-                vals = [st.weightedL2,st.relativeWeightedL2,st.maximum,st.mean];
-                values(level,mix,k,:) = reshape(vals,1,1,1,4);
-                row = row+1;
-                rows(row,:) = [Ntarget,size(P,1),pct,nReg,nRand,mesh.h,k,vals];
-            end
-        end
-    end
-    results.parameters.randomPercentages = percentages;
-    results.parameters.metricNames = metricNames;
-    results.parameters.statisticNames = {'WeightedL2','RelativeL2','Maximum','Mean'};
-    results.comparison.values = values;
-    results.comparison.actualNodes = Nactual;
-    results.comparison.regularInteriorNodes = Nregular;
-    results.comparison.randomInteriorNodes = Nrandom;
-    results.comparison.h = hValues;
-    metricLabels = metricNames(rows(:,7))';
-    metricLabels = metricLabels(:);
-    results.comparison.table = table(rows(:,1),rows(:,2),rows(:,3), ...
-        rows(:,4),rows(:,5),rows(:,6),metricLabels,rows(:,8), ...
-        rows(:,9),rows(:,10),rows(:,11), ...
-        'VariableNames',{'Ntarget','Nactual','RandomPercent', ...
-        'RegularInterior','RandomInterior','h','Metric', ...
-        'WeightedL2','RelativeL2','Maximum','Mean'});
-    disp(results.comparison.table);
-    for statistic = 1:4
-        figure('Color','w','Name',results.parameters.statisticNames{statistic}, ...
-            'Units','normalized','OuterPosition',[0.02 0.05 0.96 0.9]);
-        for k = 1:nMetrics
-            subplot(2,3,k);
-            % Keep a row for a single level (for example, Nlevels = 30).
-            Z = reshape(values(:,:,k,statistic),numberOfLevels,numberOfMixes);
-            imagesc(percentages,1:numberOfLevels,Z);
-            set(gca,'YTick',1:numberOfLevels,'YTickLabel',Nlevels, ...
-                'YDir','normal','XTick',0:10:100);
-            xlabel('Random interior points (%)');
-            ylabel('Target number of nodes');
-            title(strrep(metricNames{k},'gradient','Gradient '));
-            colorbar;
-        end
-    end
-    save('Randomness_Elasticity_Results.mat','results','-v7.3');
-    writetable(results.comparison.table,'Randomness_Elasticity_Comparison.csv');
-    fprintf('\nSaved MAT results and CSV comparison table.\n');
-end
+        Nboundary = max(4,4*ceil(round(0.10*Ntarget)/4));
+        boundaryPoints = square_boundary_points(Nboundary);
+        P_rand = make_random_point_set(Ntarget,boundaryPoints);
+        [P_regular,regularInfo] = make_regular_point_set(Ntarget,boundaryPoints);
+        meshRand = prepare_mesh(P_rand);
+        meshRegular = prepare_mesh(P_regular,regularInfo.constraints);
+        meshRand.targetNodeCount = Ntarget;
+        meshRegular.targetNodeCount = Ntarget;
+        meshRegular.regularGridSpacing = regularInfo.gridSpacing;
+        meshRegular.regularGridInfo = regularInfo;
 
+        fprintf('\nLEVEL %d/%d: target N = %d; shared boundary = %d\n', ...
+            level,numberOfLevels,Ntarget,Nboundary);
+        solRand = solve_discrete_problem(meshRand,lambda,mu);
+        solRegular = solve_discrete_problem(meshRegular,lambda,mu);
+        print_summary('Random',meshRand,solRand);
+        print_summary('Regular',meshRegular,solRegular);
 
-function R = generate_random_interior(n,boundaryPoints,regularPoints,h)
-% Rejection sampling inside the common polygon, with a spacing safeguard.
-    R = zeros(n,2);
-    if n == 0, return; end
-    nb = size(boundaryPoints,1);
-    rmax = cos(pi/nb)*(1-1e-10);
-    occupied = [boundaryPoints;regularPoints];
-    minDistance = 0.08*h;
-    count = 0;
-    trials = 0;
-    while count < n
-        candidate = 2*rand(1,2)-1;
-        trials = trials+1;
-        if sum(candidate.^2) >= rmax^2, continue; end
-        distances = sum(bsxfun(@minus,occupied,candidate).^2,2);
-        if ~isempty(distances) && min(distances) < minDistance^2
-            if mod(trials,20000) == 0
-                minDistance = minDistance*0.8;
-            end
-            continue;
-        end
-        count = count+1;
-        R(count,:) = candidate;
-        occupied = [occupied;candidate]; %#ok<AGROW>
+        results.levels(level).targetNodeCount = Ntarget;
+        results.levels(level).boundaryPoints = boundaryPoints;
+        results.levels(level).random.mesh = meshRand;
+        results.levels(level).random.solution = solRand;
+        results.levels(level).regular.mesh = meshRegular;
+        results.levels(level).regular.solution = solRegular;
     end
+
+    results.random = results.levels(end).random;
+    results.regular = results.levels(end).regular;
+    results.parameters.N = Nlevels(end); % Finest TARGET; see actual mesh counts.
+    results.parameters.Nboundary = size(results.levels(end).boundaryPoints,1);
+    results.parameters.boundaryPoints = results.levels(end).boundaryPoints;
+    results.parameters.boundaryAngleStep = NaN; % Not applicable to square
+    results.convergence.random = build_convergence(results.levels,'random');
+    results.convergence.regular = build_convergence(results.levels,'regular');
+    print_convergence('Random',results.convergence.random);
+    print_convergence('Regular',results.convergence.regular);
+    if numberOfLevels < 2
+        fprintf('Only one level: observed orders are undefined (NaN).\n');
+    end
+
+    meshRand = results.random.mesh;
+    meshRegular = results.regular.mesh;
+    solRand = results.random.solution;
+    solRegular = results.regular.solution;
+    plot_meshes(meshRand,meshRegular);
+    plot_field_comparisons(meshRand,solRand,meshRegular,solRegular);
+    plot_deformations(meshRand,solRand,meshRegular,solRegular);
+    plot_gradient_errors(meshRand,solRand,meshRegular,solRegular);
+    plot_affine_patch_test(meshRand,solRand,meshRegular,solRegular);
+    plot_free_residuals(meshRand,solRand,meshRegular,solRegular);
+    plot_convergence(results.convergence);
+    save('Data_files.mat','results','-v7.3');
+    fprintf('\nAll levels and diagnostic tables saved to Data_files.mat.\n');
 end
 
 
@@ -246,204 +184,50 @@ end
 
 
 function P = make_random_point_set(N,boundaryPoints)
-    Nboundary = size(boundaryPoints,1);
-    Ninterior = N - Nboundary;
-    rmax = cos(pi/Nboundary)*(1-1e-12);
-    interior = zeros(Ninterior,2);
-    nfilled = 0;
-    while nfilled < Ninterior
-        batchSize = max(100,2*(Ninterior-nfilled));
-        candidate = 2*rand(batchSize,2)-1;
-        candidate = candidate(sum(candidate.^2,2) < rmax^2,:);
-        nnew = min(size(candidate,1),Ninterior-nfilled);
-        interior(nfilled+(1:nnew),:) = candidate(1:nnew,:);
-        nfilled = nfilled+nnew;
-    end
+    nb = size(boundaryPoints,1);
+    interior = rand(N-nb,2);
     P = [boundaryPoints;interior];
 end
 
-
 function [P,meta] = make_regular_point_set(N,boundaryPoints)
-%MAKE_REGULAR_POINT_SET Cartesian lattice with the supplied polygon boundary.
-% Compatible with MATLAB R2017b. The boundary points are retained exactly,
-% in their supplied order, and appear first in P. Interior points have the
-% form (i*h,j*h), for integer i,j, with one common grid spacing h.
-%
-% N is a TARGET total node count. Keeping a complete regular lattice can
-% prevent attaining exactly N; meta.Nactual reports the actual count.
-% A clearance of 0.25*h from each polygon edge avoids nearly coincident
-% boundary and lattice nodes. Consequently, the Delaunay mesh has a regular
-% Cartesian interior and an unavoidable transition next to the circle.
-% Candidate constraints are retained as metadata only; this study uses
-% unconstrained Delaunay triangulations for every mixture.
-
-    if ~isscalar(N) || ~isfinite(N) || N ~= floor(N)
-        error('N must be a finite integer.');
-    end
-    if size(boundaryPoints,2) ~= 2 || size(boundaryPoints,1) < 3 || ...
-            any(~isfinite(boundaryPoints(:)))
-        error('boundaryPoints must contain at least three finite 2D points.');
-    end
     nb = size(boundaryPoints,1);
-    targetInterior = N - nb;
-    if targetInterior < 1
-        error('N must exceed the number of boundary points.');
-    end
-
-    following = boundaryPoints([2:nb,1],:);
-    edges = following - boundaryPoints;
-    edgeLengths = sqrt(sum(edges.^2,2));
-    if any(edgeLengths == 0)
-        error('Consecutive boundary points must be distinct.');
-    end
-    signedArea = 0.5*sum(boundaryPoints(:,1).*following(:,2) - ...
-                         boundaryPoints(:,2).*following(:,1));
-    if signedArea == 0
-        error('The boundary polygon must have positive area.');
-    end
-    orientation = sign(signedArea);
-    nextEdges = edges([2:nb,1],:);
-    turns = orientation*(edges(:,1).*nextEdges(:,2) - ...
-                         edges(:,2).*nextEdges(:,1));
-    if any(turns < -1e-12)
-        error('The boundary points must describe a convex polygon in order.');
-    end
-    [originInside,originOn] = inpolygon(0,0, ...
-        boundaryPoints(:,1),boundaryPoints(:,2));
-    if ~originInside || originOn
-        error('The origin must lie strictly inside the boundary polygon.');
-    end
-
-    clearanceFraction = 0.25;
-    h = sqrt(abs(signedArea)/targetInterior);
-    interior = regular_lattice_in_polygon( ...
-        h,boundaryPoints,edges,edgeLengths,orientation,clearanceFraction);
-    count = size(interior,1);
-    bestH = h;
-    bestInterior = interior;
-    bestDifference = abs(count - targetInterior);
-
-    % The count is nonincreasing in h: the polygon contains the origin and
-    % both each lattice point and its required clearance scale linearly.
-    low = h;
-    high = h;
-    if count > targetInterior
-        while count > targetInterior
-            high = 1.5*high;
-            interior = regular_lattice_in_polygon(high,boundaryPoints, ...
-                edges,edgeLengths,orientation,clearanceFraction);
-            count = size(interior,1);
-        end
-        h = high;
-    elseif count < targetInterior
-        while count < targetInterior
-            low = low/1.5;
-            interior = regular_lattice_in_polygon(low,boundaryPoints, ...
-                edges,edgeLengths,orientation,clearanceFraction);
-            count = size(interior,1);
-        end
-        h = low;
-    end
-    if abs(count-targetInterior) < bestDifference
-        bestInterior = interior;
-        bestDifference = abs(count-targetInterior);
-        bestH = h;
-    end
-
-    for iteration = 1:28
-        if bestDifference == 0 || high == low
-            break;
-        end
-        h = 0.5*(low + high);
-        interior = regular_lattice_in_polygon(h,boundaryPoints,edges, ...
-            edgeLengths,orientation,clearanceFraction);
-        count = size(interior,1);
-        difference = abs(count - targetInterior);
-        if difference < bestDifference
-            bestH = h;
-            bestInterior = interior;
-            bestDifference = difference;
-        end
-        if count >= targetInterior
-            low = h;
-        else
-            high = h;
+    target = N-nb;
+    m = max(1,round(sqrt(target)));
+    best = inf;
+    for nx = max(1,m-4):m+5
+        for ny = max(1,m-4):m+5
+            difference = abs(nx*ny-target);
+            if difference < best
+                best = difference; bestNx = nx; bestNy = ny;
+            end
         end
     end
-
-    P = [boundaryPoints; bestInterior];
-    meta.Ntarget = N;
-    meta.Nactual = size(P,1);
-    meta.Nboundary = nb;
-    meta.Ninterior = size(bestInterior,1);
-    meta.gridSpacing = bestH;
-    meta.gridOrigin = [0,0];
-    meta.boundaryClearance = clearanceFraction*bestH;
-    meta.clearanceFraction = clearanceFraction;
-    meta.polygonArea = abs(signedArea);
-    [meta.constraints,meta.regularTriangles] = ...
-        regular_grid_constraints(P,nb,bestH);
-    meta.NregularSquares = size(meta.regularTriangles,1)/2;
-end
-
-
-function [constraints,regularTriangles] = ...
-    regular_grid_constraints(P,Nboundary,spacing)
-%REGULAR_GRID_CONSTRAINTS Candidate constraints for complete lattice cells.
-% These metadata are not passed to delaunayTriangulation in this study.
-    boundaryEdges = [(1:Nboundary)', [2:Nboundary,1]'];
-    interiorIndices = (Nboundary+1:size(P,1))';
-    if isempty(interiorIndices)
-        constraints = boundaryEdges;
-        regularTriangles = zeros(0,3);
-        return;
-    end
-    integerCoordinates = round(P(interiorIndices,:)/spacing);
-    minX = min(integerCoordinates(:,1));
-    minY = min(integerCoordinates(:,2));
-    ncolumns = max(integerCoordinates(:,1)) - minX + 1;
-    nrows = max(integerCoordinates(:,2)) - minY + 1;
-    grid = zeros(nrows,ncolumns);
-    rows = integerCoordinates(:,2) - minY + 1;
-    columns = integerCoordinates(:,1) - minX + 1;
-    grid(sub2ind([nrows,ncolumns],rows,columns)) = interiorIndices;
-
-    bottomLeft = grid(1:end-1,1:end-1);
-    bottomRight = grid(1:end-1,2:end);
-    topLeft = grid(2:end,1:end-1);
-    topRight = grid(2:end,2:end);
-    fullSquare = bottomLeft > 0 & bottomRight > 0 & ...
-                 topLeft > 0 & topRight > 0;
-    a = bottomLeft(fullSquare);
-    b = bottomRight(fullSquare);
-    c = topLeft(fullSquare);
-    d = topRight(fullSquare);
-    a = a(:); b = b(:); c = c(:); d = d(:);
-    squareEdges = [a,b; a,c; b,d; c,d; a,d];
-    constraints = unique(sort([boundaryEdges; squareEdges],2),'rows');
-    regularTriangles = [a,b,d; a,d,c];
-end
-
-
-function interior = regular_lattice_in_polygon( ...
-    h,boundaryPoints,edges,edgeLengths,orientation,clearanceFraction)
-% Retain all lattice points in the inward-offset convex polygon.
-    x = (ceil(min(boundaryPoints(:,1))/h): ...
-         floor(max(boundaryPoints(:,1))/h))*h;
-    y = (ceil(min(boundaryPoints(:,2))/h): ...
-         floor(max(boundaryPoints(:,2))/h))*h;
-    [X,Y] = meshgrid(x,y);
+    [X,Y] = meshgrid((1:bestNx)/(bestNx+1),(1:bestNy)/(bestNy+1));
     interior = [X(:),Y(:)];
-    clearance = clearanceFraction*h;
-    for edge = 1:size(boundaryPoints,1)
-        dx = interior(:,1) - boundaryPoints(edge,1);
-        dy = interior(:,2) - boundaryPoints(edge,2);
-        signedDistance = orientation*(edges(edge,1)*dy - ...
-            edges(edge,2)*dx)/edgeLengths(edge);
-        interior = interior(signedDistance >= clearance,:);
+    P = [boundaryPoints;interior];
+    meta.Ntarget=N; meta.Nactual=size(P,1);
+    meta.Nboundary=nb; meta.Ninterior=size(interior,1);
+    meta.gridSpacing=max(1/(bestNx+1),1/(bestNy+1));
+    meta.gridOrigin=[0,0]; meta.NregularSquares=max(0,bestNx-1)*max(0,bestNy-1);
+    meta.constraints = [(1:nb)',[2:nb,1]'];
+    % Fix the diagonals of all complete Cartesian interior squares.
+    idx = reshape(nb+(1:numel(X)),size(X));
+    for j=1:bestNy-1
+        for i=1:bestNx-1
+            a=idx(j,i); bb=idx(j,i+1); c=idx(j+1,i); d=idx(j+1,i+1);
+            meta.constraints=[meta.constraints;a,bb;a,c;bb,d;c,d;a,d];
+        end
     end
+    meta.constraints=unique(sort(meta.constraints,2),'rows');
 end
 
+function boundaryPoints = square_boundary_points(Nboundary)
+    % Four corners and identical spacing on each of the four sides.
+    k=max(1,ceil(Nboundary/4));
+    t=(0:k-1)'/k;
+    boundaryPoints=[t,zeros(k,1);ones(k,1),t; ...
+        1-t,ones(k,1);zeros(k,1),1-t];
+end
 
 function mesh = prepare_mesh(P,constraintEdges)
     n = size(P,1);
@@ -453,17 +237,13 @@ function mesh = prepare_mesh(P,constraintEdges)
         DT = delaunayTriangulation(P,constraintEdges);
     end
     T = DT.ConnectivityList;
-    if isempty(T)
-        error('Triangulation contains no triangles. Check input points.');
-    end
     boundaryEdges = freeBoundary(DT);
     isBoundary = false(n,1);
     isBoundary(unique(boundaryEdges(:))) = true;
-
-    % Both displacement components are prescribed at EVERY boundary vertex.
-    % No coordinate-based split of the boundary is used.
     isDirichlet = isBoundary;
-    [V,triangleAreas] = compute_vertex_weights(P,T);
+    isNeumann = false(n,1);
+    [V,A,triangleAreas,neumannEdges] = compute_vertex_weights( ...
+        P,T,boundaryEdges,isNeumann);
     E = unique(sort([T(:,[1 2]);T(:,[2 3]);T(:,[3 1])],2),'rows');
     adjacency = sparse([E(:,1);E(:,2)],[E(:,2);E(:,1)],1,n,n);
     adjacency = spones(adjacency);
@@ -476,31 +256,31 @@ function mesh = prepare_mesh(P,constraintEdges)
     mesh.h = max(lengths);
     mesh.hMean = mean(lengths);
     mesh.boundaryEdges = boundaryEdges;
+    mesh.neumannEdges = neumannEdges;
     mesh.isBoundary = isBoundary;
     mesh.isDirichlet = isDirichlet;
+    mesh.isNeumann = isNeumann;
     mesh.vertexWeights = V;
+    mesh.boundaryWeights = A;
     mesh.triangleAreas = triangleAreas;
     mesh.adjacency = adjacency;
     mesh.area = sum(triangleAreas);
-
-    % Empty legacy fields retain compatibility with existing result readers.
-    % They represent an empty Neumann boundary, not zero physical reactions.
-    mesh.isNeumann = false(n,1);
-    mesh.neumannEdges = zeros(0,2);
-    mesh.boundaryWeights = zeros(n,1);
-    mesh.neumannBoundaryLength = 0;
+    mesh.neumannBoundaryLength = sum(A);
 end
 
 
-function [V,triangleAreas] = compute_vertex_weights(P,T)
-% Each triangle contributes one third of its area to each vertex.
-% Keep volume weights at ALL vertices, including Dirichlet boundary vertices.
+function [V,A,triangleAreas,neumannEdges] = compute_vertex_weights( ...
+    P,T,boundaryEdges,isNeumann)
+% Area-based vertex weights; no Neumann boundary contributions.
     n = size(P,1);
     e1 = P(T(:,2),:)-P(T(:,1),:);
     e2 = P(T(:,3),:)-P(T(:,1),:);
     triangleAreas = 0.5*abs(e1(:,1).*e2(:,2)-e1(:,2).*e2(:,1));
     V = accumarray(T(:),repmat(triangleAreas/3,3,1),[n,1],@sum,0);
+    A = zeros(n,1);
+    neumannEdges = zeros(0,2);
 end
+
 
 function sol = solve_discrete_problem(mesh,lambda,mu)
     P = mesh.points;
@@ -509,11 +289,12 @@ function sol = solve_discrete_problem(mesh,lambda,mu)
                                mesh.adjacency,lambda,mu);
     x = P(:,1);
     y = P(:,2);
-    Uexact = [x.^2+y.^2,2*x.*y];
-    f = [(-4*lambda-8*mu)*ones(n,1),zeros(n,1)];
-    % Zero applied boundary load: no tractions are prescribed.
-    boundaryLoad = zeros(size(P));
-    bNode = bsxfun(@times,mesh.vertexWeights,f);
+    B=[sqrt(3)/2,-1/2;1/2,sqrt(3)/2];
+    translation=[0.10;-0.05];
+    Uexact=P*B.'+repmat(translation.',n,1);
+    f=zeros(n,2);
+    boundaryLoad = zeros(n,2); % Pure Dirichlet: no boundary traction.
+    bNode = bsxfun(@times,mesh.vertexWeights,f)+boundaryLoad;
     b = reshape(bNode.',[],1);
     D = find(mesh.isDirichlet);
     F = find(~mesh.isDirichlet);
@@ -526,23 +307,15 @@ function sol = solve_discrete_problem(mesh,lambda,mu)
     u(dofF) = pinv(full(KFF))*rhs;
     U = reshape(u,2,n).';
     G = reconstruct_nodal_gradients(P,U,mesh.adjacency);
-    Gexact = zeros(2,2,n);
-    Gexact(1,1,:) = reshape(2*x,1,1,n);
-    Gexact(1,2,:) = reshape(2*y,1,1,n);
-    Gexact(2,1,:) = reshape(2*y,1,1,n);
-    Gexact(2,2,:) = reshape(2*x,1,1,n);
+    Gexact = repmat(B,[1,1,n]);
     strain = 0.5*(G+permute(G,[2,1,3]));
-    exactStrain = Gexact;
+    exactStrain = 0.5*(Gexact+permute(Gexact,[2,1,3]));
     stress = 2*mu*strain;
     traceStrain = strain(1,1,:)+strain(2,2,:);
     stress(1,1,:) = stress(1,1,:)+lambda*traceStrain;
     stress(2,2,:) = stress(2,2,:)+lambda*traceStrain;
-    exactStress = zeros(2,2,n);
-    exactStress(1,1,:) = reshape(4*(lambda+mu)*x,1,1,n);
-    exactStress(2,2,:) = reshape(4*(lambda+mu)*x,1,1,n);
-    exactStress(1,2,:) = reshape(4*mu*y,1,1,n);
-    exactStress(2,1,:) = reshape(4*mu*y,1,1,n);
-
+    sigmaExact=2*mu*exactStrain(:,:,1)+lambda*trace(exactStrain(:,:,1))*eye(2);
+    exactStress=repmat(sigmaExact,[1,1,n]);
     displacementError = U-Uexact;
     strainError = strain-exactStrain;
     stressError = stress-exactStress;
@@ -564,6 +337,13 @@ function sol = solve_discrete_problem(mesh,lambda,mu)
     GfromExact = reconstruct_nodal_gradients(P,Uexact,mesh.adjacency);
     sol.exactSampleReconstructionGradient = GfromExact;
     sol.exactSampleReconstructionError = tensor_nodal_norm(GfromExact-Gexact);
+    sol.errors.exactSampleGradient = error_statistics( ...
+        sol.exactSampleReconstructionError,tensor_nodal_norm(Gexact), ...
+        mesh.vertexWeights,F,mesh.isBoundary);
+    sol.classicalGradient = Gexact;
+    sol.exactSampleGradientError = GfromExact-Gexact;
+    % Affine consistency / patch test: compare exact nodal samples and B.
+    sol.affinePatchTestMax = max(sol.exactSampleReconstructionError);
 
     gradientError = G-Gexact;
     e11 = reshape(gradientError(1,1,:),n,1);
@@ -629,6 +409,7 @@ function sol = solve_discrete_problem(mesh,lambda,mu)
     sol.load = b;
     sol.bodyForce = f;
     sol.boundaryTractionLoad = boundaryLoad;
+    sol.analyticalCircleTraction = NaN(n,2); % Legacy compatibility field; unused
     sol.dirichletData = Uexact;
     sol.nodalDisplacement = U;
     sol.exactDisplacement = Uexact;
@@ -800,6 +581,7 @@ function dof = nodes_to_dofs(nodes)
     dof = reshape([2*nodes-1, 2*nodes].',[],1);
 end
 
+
 function print_summary(name,mesh,sol)
     fprintf('%s: N actual = %d, triangles = %d, h = %.6e\n', ...
         name,size(mesh.points,1),size(mesh.triangles,1),mesh.h);
@@ -826,6 +608,8 @@ function print_summary(name,mesh,sol)
     fprintf('  Max gradient reconstruction error on exact samples = %.6e\n', ...
         max(sol.exactSampleReconstructionError));
     fprintf('  Gradient comparison: G_h - grad(u_exact), G_ij = d_j u_i.\n');
+    fprintf('  Exact affine-sample gradient: weighted L2 = %.6e, max = %.6e\n', ...
+        sol.errors.exactSampleGradient.weightedL2,sol.affinePatchTestMax);
     fprintf('  Diagonal components: G11, G22; off-diagonal components: G12, G21.\n');
     disp(sol.gradientComponentErrorTable);
     fprintf('  Grouped nodal gradient-error norms:\n');
@@ -871,7 +655,7 @@ function convergence = build_convergence(levels,family)
                 end
             end
         else
-            warning('DiskElasticity:NondecreasingH', ...
+            warning('SquareElasticity:NondecreasingH', ...
                 '%s, levels %d/%d: h did not decrease; p_obs is NaN.',family,k-1,k);
         end
     end
@@ -999,40 +783,33 @@ end
 
 
 function plot_meshes(meshRand,meshEq)
-%PLOT_MESHES Visualize the two point sets and their triangulations.
-
+%PLOT_MESHES Display triangulations with full Dirichlet boundary.
     figure('Color','w','Name','Delaunay discretizations');
-
-    subplot(1,2,1);
-    triplot(meshRand.triangles,meshRand.points(:,1),meshRand.points(:,2), ...
-            'Color',[0.75 0.75 0.75]);
-    hold on;
-    plot(meshRand.points(meshRand.isDirichlet,1), ...
-         meshRand.points(meshRand.isDirichlet,2),'r.','MarkerSize',10);
-    axis equal tight;
-    title('Random point distribution');
-    xlabel('x'); ylabel('y');
-   legend('Delaunay edges', '\Gamma_D', 'Location', 'southoutside');
-
-    subplot(1,2,2);
-    triplot(meshEq.triangles,meshEq.points(:,1),meshEq.points(:,2), ...
-            'Color',[0.75 0.75 0.75]);
-    hold on;
-    plot(meshEq.points(meshEq.isDirichlet,1), ...
-         meshEq.points(meshEq.isDirichlet,2),'r.','MarkerSize',10);
-    axis equal tight;
-    title('Regular point distribution');
-    xlabel('x'); ylabel('y');
-    legend('Delaunay edges','\Gamma_D','Location','southoutside');
+    meshes = {meshRand,meshEq};
+    names = {'Random point distribution','Regular point distribution'};
+    for k = 1:2
+        mesh = meshes{k};
+        subplot(1,2,k);
+        triplot(mesh.triangles,mesh.points(:,1),mesh.points(:,2), ...
+                'Color',[0.75 0.75 0.75]);
+        hold on;
+        plot(mesh.points(mesh.isDirichlet,1), ...
+             mesh.points(mesh.isDirichlet,2),'r.','MarkerSize',10);
+        hold off;
+        axis equal tight;
+        title(names{k}); xlabel('x'); ylabel('y');
+        legend('Delaunay edges','\Gamma_D = \partial\Omega', ...
+               'Location','southoutside');
+    end
 end
 
 
 function plot_deformations(meshRand,solRand,meshEq,solEq)
 %PLOT_DEFORMATIONS Group six point-cloud views in one large 2-by-3 figure.
 % Rows are random/regular. Columns are discrete deformation,
-% original disk, and analytical deformation alone. All views retain the
+% original square, and analytical deformation alone. All views retain the
 % same reference-node colors and use Phi = X + U with displacement scale 1.
-% The color key uses the original angle theta_0 and radius r_0, never the
+% The color key uses the original reference coordinates (x_0,y_0), never the
 % deformed coordinates. Six configuration panels remain in a 2-by-3 layout.
 % Each panel fits its own points, with no shared limits or added padding.
 % Separate header bands keep captions clear of axes and tick labels.
@@ -1041,7 +818,7 @@ function plot_deformations(meshRand,solRand,meshEq,solEq)
     solutions = {solRand,solEq};
     names = {'Random','Regular'};
 
-    create_large_figure('Six views: original disks and deformations');
+    create_large_figure('Six views: original squares and deformations');
     deformationFigure = gcf;
     columnLeft = [0.035,0.355,0.675];
     panelWidth = 0.29;
@@ -1054,7 +831,7 @@ function plot_deformations(meshRand,solRand,meshEq,solEq)
         panelBottom = 0.57 - 0.40*(k-1);
         configurations = {sol.discreteDeformation,mesh.points, ...
                           sol.analyticalDeformation};
-        captions = {'Discrete deformation','Original disk', ...
+        captions = {'Discrete deformation','Original square', ...
                     'Analytical deformation'};
         for column = 1:3
             outerPosition = [columnLeft(column),panelBottom, ...
@@ -1077,8 +854,8 @@ function plot_deformations(meshRand,solRand,meshEq,solEq)
     end
     draw_reference_color_key;
     annotation('textbox',[0.055 0.035 0.24 0.11], ...
-        'String',{'Hue: original angle.', ...
-                  'Pale to intense/darker: original radius.', ...
+        'String',{'Hue: original x.', ...
+                  'Pale to intense/darker: original y.', ...
                   'Each node keeps its color in all three views.'}, ...
         'HorizontalAlignment','left','EdgeColor','none','FontSize',10);
 annotation('textbox',[0.745 0.035 0.22 0.11], ...
@@ -1111,48 +888,20 @@ end
 
 
 function colors = reference_node_colors(P)
-%REFERENCE_NODE_COLORS Assign colors using reference angle and radius.
-% The rule is identical for both meshes, including their shared boundary.
-% The original position is represented by its polar coordinates (theta,r).
-% Increasing r gives stronger saturation and lower brightness, making
-% points on the same ray distinguishable. Never recolor after deformation.
-
-    angle = mod(atan2(P(:,2),P(:,1)),2*pi)/(2*pi);
-    radius = min(1,sqrt(sum(P.^2,2)));
-    saturation = 0.20 + 0.75*radius;
-    brightness = 0.98 - 0.28*radius;
-    % The angle is undefined at the center: use a neutral gray there.
-    atCenter = radius <= 1e-12;
-    saturation(atCenter) = 0;
-    brightness(atCenter) = 0.85;
-    colors = hsv2rgb([angle,saturation,brightness]);
+    % Hue encodes reference x; saturation and brightness encode reference y.
+    colors=hsv2rgb([P(:,1),0.25+0.70*P(:,2),0.98-0.28*P(:,2)]);
 end
-
 
 function draw_reference_color_key
-%DRAW_REFERENCE_COLOR_KEY Display the exact bivariate reference color rule.
-% Truecolor RGB is used, so the key does not affect other figure colormaps.
-
-    angleDegrees = linspace(0,360,361);
-    radii = linspace(0,1,101);
-    [Theta,Radius] = meshgrid(angleDegrees*pi/180,radii);
-    referencePoints = [Radius(:).*cos(Theta(:)), ...
-                       Radius(:).*sin(Theta(:))];
-    rgb = reference_node_colors(referencePoints);
-    rgbImage = reshape(rgb,[numel(radii),numel(angleDegrees),3]);
-
-    keyAxes = axes('Position',[0.365 0.060 0.345 0.075]);
-    image(keyAxes,angleDegrees,radii,rgbImage);
-    set(keyAxes,'YDir','normal','XTick',0:90:360, ...
-        'YTick',[0,0.5,1],'FontSize',9);
-    xlim(keyAxes,[0,360]);
-    ylim(keyAxes,[0,1]);
-    xlabel(keyAxes,'Original angle \theta_0 (degrees)');
-    ylabel(keyAxes,'Radius r_0');
+    [X,Y]=meshgrid(linspace(0,1,201),linspace(0,1,101));
+    rgb=reference_node_colors([X(:),Y(:)]);
+    rgbImage=reshape(rgb,[size(X),3]);
+    keyAxes=axes('Position',[0.365 0.060 0.345 0.075]);
+    image(keyAxes,[0,1],[0,1],rgbImage);
+    set(keyAxes,'YDir','normal','FontSize',9);
+    xlabel(keyAxes,'Original x');ylabel(keyAxes,'Original y');
     title(keyAxes,'Color key: original position','FontSize',10);
-    box(keyAxes,'on');
 end
-
 
 function plot_gradient_errors(meshRand,solRand,meshEq,solEq)
 %PLOT_GRADIENT_ERRORS Group all six gradient-error maps in a 3-by-2 figure.
@@ -1207,4 +956,21 @@ function create_large_figure(name)
     figure('Color','w','Name',name,'NumberTitle','off', ...
         'WindowStyle','normal','Units','normalized', ...
         'OuterPosition',[0.01 0.04 0.98 0.92]);
+end
+
+function plot_affine_patch_test(meshRand,solRand,meshRegular,solRegular)
+    meshes={meshRand,meshRegular}; sols={solRand,solRegular};
+    names={'Random','Regular'};
+    create_large_figure('Affine patch test: exact samples versus classical gradient');
+    for k=1:2
+        subplot(2,2,k);
+        draw_gradient_error(meshes{k},sols{k}.exactSampleReconstructionError, ...
+            max([solRand.exactSampleReconstructionError; ...
+                 solRegular.exactSampleReconstructionError;eps]));
+        title([names{k} ': G_h(u exact) - B']);
+        subplot(2,2,k+2);
+        draw_gradient_error(meshes{k},sols{k}.nodalGradientError, ...
+            max([solRand.nodalGradientError;solRegular.nodalGradientError;eps]));
+        title([names{k} ': G_h(u numerical) - B']);
+    end
 end
