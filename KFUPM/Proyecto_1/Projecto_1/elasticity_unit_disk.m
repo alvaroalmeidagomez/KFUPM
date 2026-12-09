@@ -1,9 +1,11 @@
 function results = elasticity_unit_disk(N, opts)
-% Solve elasticity on a unit disk with three numerical experiments.
+% Solve elasticity on a unit disk using two loads per weight distribution.
 % Run: results = elasticity_unit_disk(N, opts)
 % Only N is requested. Five noise levels are tested automatically.
 % Options: deformationScale, plot. Physical data are fixed as in the paper.
 % Full nodal data are stored in results, not printed on screen.
+% U(:,:,s) and Umeasured(:,:,s) store loading experiment s (s = 1,2).
+% Inverse residuals and displacement noise are RMS values over the loads.
 
     if nargin < 1 || isempty(N)
         N = input('Total number of points [160]: ');
@@ -63,7 +65,12 @@ function results = elasticity_unit_disk(N, opts)
     if neumannLength <= 0, error('No discrete Neumann edges.'); end
     [Vradial, Aradial] = radial_weights(pts, domainArea, Aproposed);
 
-    fNod = repmat([0, -0.05], N, 1);
+    bodyForces = [0, -0.05; 0.05, 0];
+    nExperiments = size(bodyForces, 1);
+    fNod = zeros(N, 2, nExperiments);
+    for s = 1:nExperiments
+        fNod(:,:,s) = repmat(bodyForces(s,:), N, 1);
+    end
     tNod = zeros(N, 2);
     tNod(isNeumann, :) = repmat([0, -0.10], nnz(isNeumann), 1);
     uBar = zeros(N, 2);
@@ -101,11 +108,18 @@ function results = elasticity_unit_disk(N, opts)
     results.geometry = geometry;
     results.parameters = struct('N',N,'noiseLevels',noiseLevels,'lambda',lambda, ...
         'mu',mu,'radialAlpha',5,'randomSeed',1,'bodyForce',fNod, ...
+        'nExperiments',nExperiments,'bodyForces',bodyForces, ...
         'traction',tNod,'dirichlet',uBar,'boundaryPercent',100*nBoundary/N);
-    results.parameterTable = table(N,nBoundary,lambda,mu,domainArea,neumannLength);
-    results.inputTable = table(pts(:,1),pts(:,2),isDirichlet,isNeumann, ...
-        fNod(:,1),fNod(:,2),tNod(:,1),tNod(:,2), ...
-        'VariableNames',{'X','Y','Dirichlet','Neumann','Fx','Fy','Tx','Ty'});
+    results.parameterTable = table(N,nBoundary,nExperiments,lambda,mu,domainArea,neumannLength);
+    results.loadTable = table((1:nExperiments)',bodyForces(:,1),bodyForces(:,2), ...
+        'VariableNames',{'Experiment','Fx','Fy'});
+    inputTables = cell(nExperiments,1);
+    for s = 1:nExperiments
+        inputTables{s} = table(repmat(s,N,1),pts(:,1),pts(:,2),isDirichlet,isNeumann, ...
+            fNod(:,1,s),fNod(:,2,s),tNod(:,1),tNod(:,2), ...
+            'VariableNames',{'Experiment','X','Y','Dirichlet','Neumann','Fx','Fy','Tx','Ty'});
+    end
+    results.inputTable = vertcat(inputTables{:});
     for k=1:numel(noiseLevels)
         noisePercent = noiseLevels(k);
         rng(1);
@@ -134,7 +148,7 @@ function results = elasticity_unit_disk(N, opts)
     % Experiment 3 uses only weights recovered without noise.
     results.response=recovered_response(geometry,results.geometric(1), ...
         results.radial(1),lambda,mu,fNod,tNod,uBar);
-    disp(results.parameterTable); disp(results.report);
+    disp(results.parameterTable); disp(results.loadTable); disp(results.report);
     T=results.stabilityTable;
     disp(T(strcmp(T.data,'Measured'),{'cases','NoisePercent','dimIntersection','trivial','sMin','condition'}));
     disp(results.response.summary);
@@ -149,81 +163,130 @@ function results = elasticity_unit_disk(N, opts)
 end
 
 %======================================================================
-% One example: forward problem and inverse problem
+% One weight distribution: two forward solves and one joint inverse problem
 %======================================================================
 function R = run_example(name, pts, P, V, A, isDirichlet, isNeumann, ...
         fNod, tNod, uBar, lambda, mu, domainArea, neumannLength, noisePercent)
 
     k0 = size(pts, 1);
-
+    m = size(fNod, 3);
     K = assemble_stiffness(P, V, mu, lambda);
-    [U, forwardResidual] = solve_forward(K, V, A, fNod, tNod, uBar, isDirichlet);
+    free = find(~isDirichlet);
+    U = zeros(k0,2,m);
+    Umeasured = zeros(k0,2,m);
+    forwardResiduals = zeros(m,1);
+    noiseNorms = zeros(m,1);
+    displacementNorms = zeros(m,1);
+    exactBlocks = cell(m,1);
+    measuredBlocks = cell(m,1);
 
-    translation = zeros(2 * k0, 1);
-    translation(1:2:end) = 1;
-    rigidResidual = norm(K * translation);
-
-    % The reference displacement is the solution of the discrete system.
-    eta = noisePercent / 100 * norm(U,'fro');
-    if eta > 0
-        noise = randn(size(U));
-        noise(isDirichlet, :) = 0;
-        noise = eta * noise / norm(noise,'fro');
-        Umeasured = U + noise;
-    else
-        Umeasured = U;
+    % Each force produces its own displacement field on the same model.
+    % Gaussian directions are independent between loading experiments.
+    for s = 1:m
+        [Us, forwardResiduals(s)] = solve_forward( ...
+            K, V, A, fNod(:,:,s), tNod, uBar, isDirichlet);
+        displacementNorms(s) = norm(Us,'fro');
+        noiseNorms(s) = noisePercent / 100 * displacementNorms(s);
+        noise = zeros(k0,2);
+        if noiseNorms(s) > 0
+            noise = randn(k0,2);
+            noise(isDirichlet,:) = 0;
+            noise = noiseNorms(s) * noise / norm(noise,'fro');
+        end
+        Ums = Us + noise;
+        U(:,:,s) = Us;
+        Umeasured(:,:,s) = Ums;
+        assert(norm(Ums(isDirichlet,:)-Us(isDirichlet,:),'fro') == 0);
+        assert(abs(norm(Ums-Us,'fro')-noiseNorms(s)) <= ...
+            1e-12*max(1,noiseNorms(s)));
+        exactBlocks{s} = build_inverse_matrix( ...
+            P, Us, mu, lambda, fNod(:,:,s), tNod, free);
+        measuredBlocks{s} = build_inverse_matrix( ...
+            P, Ums, mu, lambda, fNod(:,:,s), tNod, free);
     end
 
-    assert(norm(Umeasured(isDirichlet,:)-U(isDirichlet,:),'fro') == 0);
-    assert(abs(norm(Umeasured-U,'fro')-eta) <= 1e-12*max(1,eta));
-    free = find(~isDirichlet);
-    Mmeasured = build_inverse_matrix(P, Umeasured, mu, lambda, fNod, tNod, free);
+    % ||Mhat*z||^2 = (1/m) sum_s ||Mhat_s*z||^2.
+    % Geometric and radial models are reconstructed separately.
+    exactOperator = vertcat(exactBlocks{:}) / sqrt(m);
+    Mmeasured = vertcat(measuredBlocks{:}) / sqrt(m);
+    eta = norm(noiseNorms) / sqrt(m);
     [z, inverseResidual, constraintResidual, kernelDimension] = ...
         solve_inverse(Mmeasured, domainArea, neumannLength, isNeumann);
-
     Vrecovered = z(1:k0);
     Arecovered = z(k0+1:end);
-    [epsilon, sigma] = strain_and_stress(P, U, mu, lambda);
 
-    exactOperator = build_inverse_matrix(P, U, mu, lambda, fNod, tNod, free);
-
+    translation = zeros(2*k0,1);
+    translation(1:2:end) = 1;
     R.name = name;
-    R.eta = eta;
+    R.nExperiments = m;
+    R.eta = eta; % RMS displacement noise, as in the paper.
     R.noise = Umeasured-U;
-    R.actualNoiseNorm = norm(R.noise,'fro');
+    R.actualNoiseNorm = norm(R.noise(:)) / sqrt(m);
+    R.noiseNormPerExperiment = noiseNorms;
+    R.displacementRMS = norm(displacementNorms) / sqrt(m);
+    assert(abs(R.actualNoiseNorm-eta) <= 1e-12*max(1,eta));
     R.noisePercent = noisePercent;
-    R.referenceType = 'Discrete forward solution';
+    R.referenceType = 'Discrete forward solutions for two body forces';
     R.K = K;
     R.V = V;
     R.A = A;
     R.U = U;
     R.Umeasured = Umeasured;
-    R.displacementNorm = sqrt(sum(U.^2, 2));
+    R.displacementNorm = reshape(sqrt(sum(U.^2,2)),k0,m);
     R.V_recovered = Vrecovered;
     R.A_recovered = Arecovered;
     R.errorV = Vrecovered - V;
     R.errorA = Arecovered - A;
-    R.epsilon = epsilon;
-    R.sigma = sigma;
-    R.forwardResidual = forwardResidual;
-    R.inverseResidual = inverseResidual;
+    R.forwardResidual = norm(forwardResiduals) / sqrt(m);
+    R.forwardResidualPerExperiment = forwardResiduals;
+    R.inverseResidual = inverseResidual; % RMS equilibrium residual.
+    R.meanSquaredResidual = inverseResidual^2;
     R.constraintResidual = constraintResidual;
-    R.rigidResidual = rigidResidual;
+    R.rigidResidual = norm(K*translation);
     R.kernelDimension = kernelDimension;
     R.absoluteErrorV = norm(R.errorV,2);
     R.absoluteErrorA = norm(R.errorA,2);
     R.maxErrorV = max(abs(R.errorV));
     R.maxErrorA = max(abs(R.errorA));
     R.equilibriumResidual = norm(exactOperator * [V; A]);
-    % The reference data come from the discrete forward problem.
-    % They are synthetic data, not an analytical manufactured solution.
     [R.stabilityTable, R.recoveryTable, R.inverseDiagnostics] = ...
         inverse_diagnostics(name, exactOperator, Mmeasured, isNeumann, ...
         [V; A], z, eta);
-    R.fields = field_table(pts, P, U, Umeasured, epsilon, sigma, ...
-        V, A, Vrecovered, Arecovered);
-    R.deformed = pts + U;
-    [R.measuredStrain, R.measuredStress] = strain_and_stress(P, Umeasured, mu, lambda);
+    R.inverseDiagnostics.exactBlocks = exactBlocks;
+    R.inverseDiagnostics.measuredBlocks = measuredBlocks;
+    R.inverseDiagnostics.nExperiments = m;
+    R.epsilon = zeros(2,2,k0,m);
+    R.sigma = zeros(2,2,k0,m);
+    R.measuredStrain = zeros(2,2,k0,m);
+    R.measuredStress = zeros(2,2,k0,m);
+    R.deformed = zeros(k0,2,m);
+    fieldTables = cell(m,1);
+    exactResiduals = zeros(m,1);
+    inverseResiduals = zeros(m,1);
+    for s = 1:m
+        [Es,Ss] = strain_and_stress(P,U(:,:,s),mu,lambda);
+        [Ems,Sms] = strain_and_stress(P,Umeasured(:,:,s),mu,lambda);
+        R.epsilon(:,:,:,s) = Es;
+        R.sigma(:,:,:,s) = Ss;
+        R.measuredStrain(:,:,:,s) = Ems;
+        R.measuredStress(:,:,:,s) = Sms;
+        R.deformed(:,:,s) = pts + U(:,:,s);
+        Ts = field_table(pts,P,U(:,:,s),Umeasured(:,:,s),Es,Ss, ...
+            V,A,Vrecovered,Arecovered);
+        Ts.Experiment = repmat(s,k0,1);
+        fieldTables{s} = Ts;
+        exactResiduals(s) = norm(exactBlocks{s}*[V;A]);
+        inverseResiduals(s) = norm(measuredBlocks{s}*z);
+    end
+    R.fields = vertcat(fieldTables{:});
+    R.equilibriumResidualPerExperiment = exactResiduals;
+    R.inverseResidualPerExperiment = inverseResiduals;
+    R.experimentTable = table((1:m)',displacementNorms,noiseNorms, ...
+        forwardResiduals,exactResiduals,inverseResiduals, ...
+        'VariableNames',{'Experiment','DisplacementNorm','NoiseNorm', ...
+        'ForwardResidual','ExactResidual','RecoveredResidual'});
+    assert(abs(R.meanSquaredResidual-mean(inverseResiduals.^2)) <= ...
+        1e-12*max(1,R.meanSquaredResidual));
 end
 
 % Mesh generation
@@ -674,44 +737,42 @@ function plot_complex_and_weights(geometry, Vproposed, Vradial)
 end
 
 function plot_deformation_and_norm(geometry, proposed, radial, scale, R)
-    figure(2); clf;
-    set(gcf, 'Name', 'Deformation and displacement norm', 'Color', 'w', ...
-        'NumberTitle', 'off', 'Position', [100 60 980 760]);
-
+% One figure for both loads and both weight distributions.
     [normLimits, plotLimits] = common_response_limits(geometry,R,scale,proposed,radial);
-    % Use one visual scale for both cases. Do not change the solution.
-    if isempty(scale)
-        maxU = max([proposed.displacementNorm; radial.displacementNorm]);
-        scale = 1;
-        if maxU > eps, scale = max(1, 0.25 / maxU); end
-    end
     cases = {proposed, radial};
-    for s = 1:2
-        U = cases{s}.U;
-        % Show the displacement with the common visual scale.
-        deformed = geometry.pts + scale * U;
-
-        subplot(2, 2, 2 * s - 1);
-        paint_scalar(geometry, deformed, cases{s}.displacementNorm, normLimits);
-        hold on;
-        draw_reference_boundary(geometry);
-        axis equal; axis(plotLimits); box on;
-        xlabel('x'); ylabel('y');
-        title(sprintf('%s: deformation', cases{s}.name));
-
-        subplot(2, 2, 2 * s);
-        paint_scalar(geometry, geometry.pts, cases{s}.displacementNorm, normLimits);
-        axis equal; axis([-1.05 1.05 -1.05 1.05]); box on;
-        xlabel('x'); ylabel('y');
-        title(sprintf('%s weights: ||u||_2   max = %.3e', ...
-            cases{s}.name, max(cases{s}.displacementNorm)));
+    m = proposed.nExperiments;
+    nCols = 2*m;
+    figure(2); clf;
+    set(gcf,'Name','Forward problem - both loading experiments', ...
+        'Color','w','NumberTitle','off','Units','normalized', ...
+        'OuterPosition',[0 0 1 1]);
+    for j = 1:2
+        for experiment = 1:m
+            col = (j-1)*m + experiment;
+            U = cases{j}.U(:,:,experiment);
+            unorm = cases{j}.displacementNorm(:,experiment);
+            deformed = geometry.pts + scale * U;
+            subplot(2,nCols,col);
+            paint_scalar(geometry,deformed,unorm,normLimits);
+            hold on;
+            draw_reference_boundary(geometry);
+            axis equal; axis(plotLimits); box on;
+            xlabel('x'); ylabel('y');
+            title(sprintf('%s: deformation, load %d',cases{j}.name,experiment));
+            subplot(2,nCols,nCols+col);
+            paint_scalar(geometry,geometry.pts,unorm,normLimits);
+            axis equal; axis([-1.05 1.05 -1.05 1.05]); box on;
+            xlabel('x'); ylabel('y');
+            title(sprintf('%s: ||u||_2, load %d, max = %.3e', ...
+                cases{j}.name,experiment,max(unorm)));
+        end
     end
 end
 
 function plot_inverse_solution(g, proposed, radial)
 % Show volume weights at all vertices, including boundary vertices.
     figure(3); clf;
-    set(gcf,'Name','Inverse problem - 0 percent noise','Color','w', ...
+    set(gcf,'Name','Joint inverse problem - two loads, 0 percent noise','Color','w', ...
         'NumberTitle','off','Units','normalized','OuterPosition',[0 0 1 1]);
     cases={proposed,radial};
     vl=shared_limits([0;proposed.V_recovered;radial.V_recovered]);
@@ -868,28 +929,40 @@ end
 
 
 function R = recovered_response(g,geo,rad,lambda,mu,fOriginal,t,uBar)
-% Apply the same new force to both recovered models.
-    p=g.pts; n=size(p,1);
+% Apply a third body force to weights recovered jointly from the two loads.
+    p=g.pts; n=size(p,1); m=size(fOriginal,3);
     f = repmat([-0.01, -0.01], n, 1);
     cases={geo,rad};
     free=interleaved_dofs(find(~g.isDirichlet));
+    comparisonTables=cell(2,1);
     for j=1:2
         B=cases{j}; V=B.V_recovered; A=B.A_recovered;
         K=assemble_stiffness(g.gradient,V,mu,lambda);
         [U,res]=solve_forward(K,V,A,f,t,uBar,g.isDirichlet);
-        [Uold,resOld]=solve_forward(K,V,A,fOriginal,t,uBar,g.isDirichlet);
-        C.Uoriginal=Uold;
-        C.originalResidual=resOld;
-        C.originalNorm=sqrt(sum(Uold.^2,2));
-        C.forceDifference=sqrt(sum((U-Uold).^2,2));
-        C.absoluteForceDifference=norm(U-Uold,'fro');
-        deltaLoad=V.*(f-fOriginal);
-        deltaLoad=reshape(deltaLoad.',[],1);
-        C.loadDifference=norm(deltaLoad(free));
-        deltaU=reshape((U-Uold).',[],1);
-        C.differenceResidual=norm(K(free,free)*deltaU(free)-deltaLoad(free));
-        if C.loadDifference>1e-12 && norm(U-Uold,'fro')<1e-12
-            warning('Different loads produced nearly identical displacements. Check stiffness and residuals.');
+        C=struct();
+        C.Uoriginal=zeros(n,2,m);
+        C.originalResidual=zeros(m,1);
+        C.originalNorm=zeros(n,m);
+        C.forceDifference=zeros(n,m);
+        C.absoluteForceDifference=zeros(m,1);
+        C.loadDifference=zeros(m,1);
+        C.differenceResidual=zeros(m,1);
+        for s=1:m
+            [Uold,resOld]=solve_forward( ...
+                K,V,A,fOriginal(:,:,s),t,uBar,g.isDirichlet);
+            C.Uoriginal(:,:,s)=Uold;
+            C.originalResidual(s)=resOld;
+            C.originalNorm(:,s)=sqrt(sum(Uold.^2,2));
+            C.forceDifference(:,s)=sqrt(sum((U-Uold).^2,2));
+            C.absoluteForceDifference(s)=norm(U-Uold,'fro');
+            deltaLoad=V.*(f-fOriginal(:,:,s));
+            deltaLoad=reshape(deltaLoad.',[],1);
+            C.loadDifference(s)=norm(deltaLoad(free));
+            deltaU=reshape((U-Uold).',[],1);
+            C.differenceResidual(s)=norm(K(free,free)*deltaU(free)-deltaLoad(free));
+            if C.loadDifference(s)>1e-12 && norm(U-Uold,'fro')<1e-12
+                warning('Different loads produced nearly identical displacements. Check stiffness and residuals.');
+            end
         end
         Kff=full(K(free,free));
         C.name=B.name; C.V=V; C.A=A; C.U=U;
@@ -899,11 +972,19 @@ function R = recovered_response(g,geo,rad,lambda,mu,fOriginal,t,uBar)
         C.reciprocalCondition=rcond(Kff);
         C.dirichletError=norm(U(g.isDirichlet,:)-uBar(g.isDirichlet,:),'fro');
         R.models(j)=C;
+        comparisonTables{j}=table(repmat({C.name},m,1),(1:m)', ...
+            max(C.originalNorm,[],1)',repmat(max(C.displacementNorm),m,1), ...
+            C.absoluteForceDifference,C.loadDifference,C.originalResidual, ...
+            repmat(C.forwardResidual,m,1),C.differenceResidual, ...
+            'VariableNames',{'Model','Experiment','MaxOriginalU','MaxNewU', ...
+            'AbsoluteDifference','LoadDifference','OriginalResidual', ...
+            'NewResidual','DifferenceResidual'});
     end
     G=R.models(1); B=R.models(2);
     assert(geo.noisePercent == 0 && rad.noisePercent == 0);
     R.originalForce=fOriginal;
     R.force=f; R.traction=t; R.dirichlet=uBar;
+    R.nTrainingExperiments=m;
     R.noisePercent=0;
     R.difference=sqrt(sum((B.U-G.U).^2,2));
     R.D=norm(B.U-G.U,'fro');
@@ -913,16 +994,7 @@ function R = recovered_response(g,geo,rad,lambda,mu,fOriginal,t,uBar)
         {'AbsoluteDifference','MaxDifference','GeometricResidual','RadialResidual', ...
         'GeometricNullity','RadialNullity','GeometricRcond','RadialRcond', ...
         'GeometricDirichletError','RadialDirichletError'});
-    R.forceComparison=table({G.name;B.name}, ...
-        [max(G.originalNorm);max(B.originalNorm)], ...
-        [max(G.displacementNorm);max(B.displacementNorm)], ...
-        [G.absoluteForceDifference;B.absoluteForceDifference], ...
-        [G.loadDifference;B.loadDifference], ...
-        [G.originalResidual;B.originalResidual], ...
-        [G.forwardResidual;B.forwardResidual], ...
-        [G.differenceResidual;B.differenceResidual], ...
-        'VariableNames',{'Model','MaxOriginalU','MaxNewU','AbsoluteDifference', ...
-        'LoadDifference','OriginalResidual','NewResidual','DifferenceResidual'});
+    R.forceComparison=vertcat(comparisonTables{:});
     R.fields=table(p(:,1),p(:,2),f(:,1),f(:,2),G.U(:,1),G.U(:,2), ...
         B.U(:,1),B.U(:,2),R.difference,'VariableNames', ...
         {'X','Y','Fx','Fy','GeoUx','GeoUy','RadUx','RadUy','Difference'});
@@ -949,13 +1021,16 @@ function plot_response(g,R,scale,geo,rad)
 end
 
 function [ul,bounds]=common_response_limits(g,R,scale,geo,rad)
-% Use the same color limits and axes for all displacement plots.
+% Common color limits and axes for both training loads and the new load.
     if isempty(scale), scale=1; end
     G=R.models(1); B=R.models(2); p=g.pts;
-    ul=shared_limits([0;geo.displacementNorm;rad.displacementNorm; ...
-        G.originalNorm;B.originalNorm;G.displacementNorm;B.displacementNorm]);
-    xy=[p;p+scale*geo.U;p+scale*rad.U;p+scale*G.Uoriginal; ...
-        p+scale*B.Uoriginal;p+scale*G.U;p+scale*B.U];
+    ul=shared_limits([0;geo.displacementNorm(:);rad.displacementNorm(:); ...
+        G.originalNorm(:);B.originalNorm(:);G.displacementNorm;B.displacementNorm]);
+    xy=[p;p+scale*G.U;p+scale*B.U];
+    for s=1:geo.nExperiments
+        xy=[xy;p+scale*geo.U(:,:,s);p+scale*rad.U(:,:,s); ...
+            p+scale*G.Uoriginal(:,:,s);p+scale*B.Uoriginal(:,:,s)]; %#ok<AGROW>
+    end
     lo=min(xy,[],1); hi=max(xy,[],1); pad=0.05*max(hi-lo);
     bounds=[lo(1)-pad hi(1)+pad lo(2)-pad hi(2)+pad];
 end

@@ -1,50 +1,36 @@
-========================================================================
+================================================================
 INVERSE PROBLEM IN DISCRETE ELASTICITY
-========================================================================
-
+================================================================
 King Fahd University of Petroleum and Minerals (KFUPM)
 IRC for Industrial Nuclear Energy
 Dhahran, Saudi Arabia
 
-========================================================================
 PURPOSE
-========================================================================
-The main goal is to recover the volume and Neumann boundary weights
-of a discrete elastic model from displacement data. The inverse
-problem is formulated as a constrained convex quadratic optimization
-problem with nonnegative weights and fixed total measures.
+----------------------------------------------------------------
+Recover volume and Neumann boundary weights from two displacement
+fields using constrained convex quadratic optimization.
 
-========================================================================
 NUMERICAL EXPERIMENTS
-========================================================================
-1. Forward problem: Generate displacement data on the unit disk
-   using geometric and radial volume weights.
-2. Inverse problem: Recover the weights from displacement data
-   with different noise levels and evaluate the reconstruction
-   errors and the numerical condition for uniqueness.
-3. New body force: Use the weights recovered from noise-free data
-   to study the mechanical response under f_new = [-0.01; -0.01],
-   keeping the original boundary conditions.
+----------------------------------------------------------------
+1. Forward problem: Compute the displacement fields for geometric
+   and radial weights under two body forces:
 
-========================================================================
+       f1 = [0; -0.05],    f2 = [0.05; 0].
+
+2. Inverse problem: Recover one common set of weights from both
+   displacement fields for each model separately, minimizing the
+   mean squared equilibrium residual. Test noise levels of
+   0, 0.1, 1, 5, and 10% and evaluate recovery and uniqueness.
+
+3. New body force: Study the response of the noise-free recovered
+   models under f_new = [-0.01; -0.01]. This force is not used
+   in the inverse problem.
+
 HOW TO RUN
-========================================================================
-Place run_elasticity.m and elasticity_unit_disk.m in the same folder.
-Run run_elasticity in MATLAB and enter the total number of vertices.
-The code is intended for MATLAB R2017b or later.
+----------------------------------------------------------------
+Place elasticity_unit_disk.m and run_elasticity_unit_disk.m in
+the same folder. Run run_elasticity_unit_disk in MATLAB and enter
+the number of vertices (default: 160; paper: 500).
 
-========================================================================
-REQUIRED TOOLBOX
-========================================================================
-MATLAB Optimization Toolbox is required to solve the inverse
-problem. It provides quadratic programming solvers, such as
-quadprog, for problems with equality constraints and nonnegative
-weights. Make sure the toolbox is installed before running the
-code.
-========================================================================
-MAIN IDEA
-========================================================================
-Different weight distributions can define different discrete elastic
-models on the same cell complex. The inverse problem provides a way
-to identify these weights from observed displacement data.
-========================================================================
+MATLAB R2017b or later and Optimization Toolbox are required.
+================================================================
