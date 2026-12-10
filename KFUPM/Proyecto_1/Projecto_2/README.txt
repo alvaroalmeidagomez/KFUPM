@@ -1,7 +1,7 @@
 CORNER-CONCENTRATED WEIGHT RECOVERY - MATLAB R2017b
 
 Run run_elasticity_unit_cube.m. Optimization Toolbox is required.
-Enter the total mesh vertex count (default 343, minimum 27).
+Enter the total mesh vertex count (default 343, minimum 40).
 The experiment counts are 1, 10, 20, 30, 40 and 50 displacement fields.
 Only one model is studied: both volume and surface area weights are
 concentrated near (0,0,0). The opposite face x=1 is fixed.
@@ -15,7 +15,7 @@ Three figures are produced on successful recovery:
    errors for both weight types, only at zero noise and 50 experiments.
 3. noise_CornerBoth.png: both mean absolute error (MAE) maps together.
 
-CSV tables and a MAT file are saved in cube_corner_mae_results.
+CSV tables and a MAT file are saved in cube_corner_boundary20_results.
 The default is five noise replicates; increase to 30 for publication.
 The 50 load cases include smooth spatially varying random fields,
 with a fixed RNG seed. Distinct loads need not imply independent data.
@@ -35,3 +35,13 @@ Heatmaps and summary report arithmetic means of per-replicate MAE
 for successful feasible solves; counts and standard deviations are saved.
 Euclidean errors and relative Euclidean errors remain separate diagnostics
 for comparison with the stability theorem. No median aggregation is used.
+
+MESH SAMPLING
+Boundary vertices = round(0.20*N), including all eight corners.
+Interior vertices = N - round(0.20*N). Additional boundary points
+are allocated across six faces with counts differing by at most one.
+Seeded maximin sampling spreads points on faces and inside the cube.
+The code checks that every vertex is used and that the actual mesh
+boundary matches the requested count. mesh_statistics.csv records
+counts, actual boundary percentage, and mesh connectivity statistics.
+The minimum N is 40 so the eight corners fit the boundary budget.

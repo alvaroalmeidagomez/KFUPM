@@ -1,21 +1,26 @@
 function results = elasticity_unit_cube(N,o)
 % Vertex-based elasticity and joint weight recovery on the unit cube.
 % MATLAB R2017b; Optimization Toolbox required.
-assert(isscalar(N) && N==floor(N) && N>=27,'Use an integer N >= 27.');
+assert(isscalar(N) && isfinite(N) && N==floor(N) && N>=40,'Use an integer N >= 40.');
 rng(o.seed,'twister');
 if ~exist(o.output,'dir'), mkdir(o.output); end
-% Start with a Cartesian grid and add interior points to reach exactly N.
-k=floor(N^(1/3)+1e-10); [x,y,z]=ndgrid(linspace(0,1,k));
-X=[x(:),y(:),z(:)];
-while size(X,1)<N
-    C=.02+.96*rand(100,3); d=inf(100,1);
-    for j=1:size(X,1), d=min(d,sum(bsxfun(@minus,C,X(j,:)).^2,2)); end
-    [~,j]=max(d); X(end+1,:)=C(j,:);
-end
+% Exactly round(0.20*N) boundary vertices, including all eight corners.
+% The remaining vertices are strictly inside the cube.
+NB=round(0.20*N); NI=N-NB;
+X=buildCubePoints(NB,NI);
 DT=delaunayTriangulation(X); T=DT.ConnectivityList; X=DT.Points;
 assert(size(X,1)==N && numel(unique(T(:)))==N,'Unused mesh vertices.');
-D=find(X(:,1)==1); F=setdiff((1:N)',D); B=freeBoundary(DT);
+B=freeBoundary(DT);
+boundaryMask=any(X==0 | X==1,2);
+assert(sum(boundaryMask)==NB && numel(unique(B(:)))==NB && ...
+    all(boundaryMask(unique(B(:)))),'Boundary vertex count mismatch.');
+D=find(X(:,1)==1); F=setdiff((1:N)',D);
 BN=B(~all(ismember(B,D),2),:); J=setdiff(unique(BN(:)),D); nA=numel(J);
+meshStatistics=table(N,NB,NI,100*NB/N,numel(D),nA,size(T,1),size(B,1), ...
+    'VariableNames',{'TotalVertices','BoundaryVertices','InteriorVertices', ...
+    'BoundaryPercent','DirichletVertices','NeumannVertices','Tetrahedra','BoundaryFaces'});
+disp(meshStatistics);
+writetable(meshStatistics,fullfile(o.output,'mesh_statistics.csv'));
 fd=reshape(bsxfun(@plus,3*(F'-1),(1:3)'),[],1);
 Vg=zeros(N,1); Ag=zeros(N,1); h=0;
 for t=1:size(T,1)
@@ -55,7 +60,7 @@ loads{mmax+1,1}=repmat(-.01*[1 1 1],N,1); loads{mmax+1,2}=repmat([0 0 -.1],N,1);
 models={'CornerBoth'};
 VV={Vc}; AA={Ac};
 options=optimoptions('quadprog','Algorithm','interior-point-convex','Display','off','OptimalityTolerance',1e-12,'ConstraintTolerance',1e-10,'MaxIterations',500);
-rows=[]; results=struct(); results.X=X; results.T=T; results.boundary=B; results.options=o; results.loads=loads;
+rows=[]; results=struct(); results.meshStatistics=meshStatistics; results.boundaryMask=boundaryMask; results.X=X; results.T=T; results.boundary=B; results.options=o; results.loads=loads;
 largefigure('Cell complex and weight distributions',18,7);
 f1=gcf;
 a1=subplot(1,3,1); tetramesh(T,X,'FaceAlpha',.025,'EdgeColor',[.35 .35 .35]); cubeaxes; title('Cell complex');
@@ -140,6 +145,33 @@ for b=1
 end
 results.summary=array2table(summary,'VariableNames',{'Model','Experiments','NoisePercent','Successful','Total','MeanMAEVolume','MeanMAESurface','StdMAEVolume','StdMAESurface','MeanRelativeV','MeanRelativeA'});
 writetable(results.summary,fullfile(o.output,'summary.csv')); save(fullfile(o.output,'results.mat'),'results','-v7.3'); disp(results.summary);
+end
+function X=buildCubePoints(NB,NI)
+% Balanced face sampling and greedy maximin placement on each face.
+[a,b,c]=ndgrid([0 1]); X=[a(:),b(:),c(:)];
+extra=NB-8;
+faceCounts=floor(extra/6)*ones(1,6);
+faceCounts(1:mod(extra,6))=faceCounts(1:mod(extra,6))+1;
+for face=1:6
+    dim=ceil(face/2); side=mod(face-1,2); other=setdiff(1:3,dim);
+    for j=1:faceCounts(face)
+        candidates=zeros(256,3); candidates(:,dim)=side;
+        candidates(:,other)=0.01+0.98*rand(256,2);
+        X(end+1,:)=farthestCandidate(candidates,X);
+    end
+end
+% Strictly interior points; avoid clustering and exact coplanarity.
+for j=1:NI
+    candidates=0.01+0.98*rand(256,3);
+    X(end+1,:)=farthestCandidate(candidates,X);
+end
+end
+function point=farthestCandidate(C,X)
+d=inf(size(C,1),1);
+for j=1:size(X,1)
+    d=min(d,sum(bsxfun(@minus,C,X(j,:)).^2,2));
+end
+[~,idx]=max(d); point=C(idx,:);
 end
 function K=assembleK(L,V,N)
 K=sparse(3*N,3*N); for j=1:N, ix=L{j}.ix; K(ix,ix)=K(ix,ix)+V(j)*L{j}.K; end
