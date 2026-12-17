@@ -34,3 +34,13 @@ the number of vertices (default: 160; paper: 500).
 
 MATLAB R2017b or later and Optimization Toolbox are required.
 ================================================================
+ADDITIONAL OUTPUTS
+Relative errors are dimensionless ratios (multiply by 100 for percent).
+Weight errors use Euclidean norms; displacement errors use Frobenius norms.
+Per-load equilibrium residuals are normalized by the corresponding free-node
+load norm (zero prescribed displacement). Zero denominators return NaN.
+Mean relative displacement error is the arithmetic mean over the two loads.
+New-force prediction uses the original weights of each model as reference.
+Cross-model new-force difference uses the geometric displacement as reference.
+New versus original force differences use the original-force displacement.
+The runner exports seven CSV tables and results.mat in the current folder.

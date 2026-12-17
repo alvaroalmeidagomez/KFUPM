@@ -133,6 +133,21 @@ function results = elasticity_unit_disk(N, opts)
         row=table(noisePercent,geometric.absoluteErrorV,geometric.absoluteErrorA, ...
             radial.absoluteErrorV,radial.absoluteErrorA, ...
             'VariableNames',{'NoisePercent','GeometricAbsV','GeometricAbsA','RadialAbsV','RadialAbsA'});
+        rel=table(noisePercent,geometric.relativeErrorV,geometric.relativeErrorA, ...
+            radial.relativeErrorV,radial.relativeErrorA, ...
+            'VariableNames',{'NoisePercent','GeometricRelV','GeometricRelA','RadialRelV','RadialRelA'});
+        X=[geometric.experimentTable;radial.experimentTable];
+        X.Model=[repmat({'Geometric'},nExperiments,1);repmat({'Radial'},nExperiments,1)];
+        X.NoisePercent=repmat(noisePercent,height(X),1);
+        D=table(noisePercent,geometric.meanRelativeDisplacement,radial.meanRelativeDisplacement, ...
+            'VariableNames',{'NoisePercent','GeometricMeanRelU','RadialMeanRelU'});
+        if k==1
+            results.relativeReport=rel; results.experimentTable=X; results.displacementReport=D;
+        else
+            results.relativeReport=[results.relativeReport;rel];
+            results.experimentTable=[results.experimentTable;X];
+            results.displacementReport=[results.displacementReport;D];
+        end
         T=[geometric.stabilityTable;radial.stabilityTable];
         T.NoisePercent=repmat(noisePercent,height(T),1);
         E=[geometric.recoveryTable;radial.recoveryTable];
@@ -149,6 +164,10 @@ function results = elasticity_unit_disk(N, opts)
     results.response=recovered_response(geometry,results.geometric(1), ...
         results.radial(1),lambda,mu,fNod,tNod,uBar);
     disp(results.parameterTable); disp(results.loadTable); disp(results.report);
+    disp('Relative weight errors (ratios):'); disp(results.relativeReport);
+    disp('Displacement errors and equilibrium residuals per load:'); disp(results.experimentTable);
+    disp('Mean relative displacement errors:'); disp(results.displacementReport);
+    disp('Joint inverse recovery diagnostics:'); disp(results.recoveryTable);
     T=results.stabilityTable;
     disp(T(strcmp(T.data,'Measured'),{'cases','NoisePercent','dimIntersection','trivial','sMin','condition'}));
     disp(results.response.summary);
@@ -246,6 +265,8 @@ function R = run_example(name, pts, P, V, A, isDirichlet, isNeumann, ...
     R.kernelDimension = kernelDimension;
     R.absoluteErrorV = norm(R.errorV,2);
     R.absoluteErrorA = norm(R.errorA,2);
+    R.relativeErrorV = safe_ratio(R.absoluteErrorV,norm(V,2));
+    R.relativeErrorA = safe_ratio(R.absoluteErrorA,norm(A,2));
     R.maxErrorV = max(abs(R.errorV));
     R.maxErrorA = max(abs(R.errorA));
     R.equilibriumResidual = norm(exactOperator * [V; A]);
@@ -285,6 +306,20 @@ function R = run_example(name, pts, P, V, A, isDirichlet, isNeumann, ...
         forwardResiduals,exactResiduals,inverseResiduals, ...
         'VariableNames',{'Experiment','DisplacementNorm','NoiseNorm', ...
         'ForwardResidual','ExactResidual','RecoveredResidual'});
+    relU=zeros(m,1); relForward=relU; relExact=relU; relInverse=relU;
+    for s=1:m
+        relU(s)=safe_ratio(norm(Umeasured(:,:,s)-U(:,:,s),'fro'),displacementNorms(s));
+        load0=V.*fNod(:,:,s)+A.*tNod;
+        loadR=Vrecovered.*fNod(:,:,s)+Arecovered.*tNod;
+        relForward(s)=safe_ratio(forwardResiduals(s),norm(load0(free,:),'fro'));
+        relExact(s)=safe_ratio(exactResiduals(s),norm(load0(free,:),'fro'));
+        relInverse(s)=safe_ratio(inverseResiduals(s),norm(loadR(free,:),'fro'));
+    end
+    R.experimentTable.RelativeU=relU;
+    R.experimentTable.RelativeForwardResidual=relForward;
+    R.experimentTable.RelativeExactResidual=relExact;
+    R.experimentTable.RelativeRecoveredResidual=relInverse;
+    R.meanRelativeDisplacement=mean(relU);
     assert(abs(R.meanSquaredResidual-mean(inverseResiduals.^2)) <= ...
         1e-12*max(1,R.meanSquaredResidual));
 end
@@ -892,6 +927,7 @@ function [T, E, D] = inverse_diagnostics(name, M, Mn, isNeumann, z0, z, eta)
         'VariableNames', {'Case','Noise','OperatorChange','ExactResidual', ...
         'MeasuredResidual','AbsoluteWeightError','ErrorBound', ...
         'ConstraintError','MinWeight'});
+    E.RelativeWeightError=safe_ratio(actualError,norm(z0));
     D.M = M; D.MeasuredM = Mn; D.H = H; D.Q = Q;
     D.errorBound = bound;
 end
@@ -968,6 +1004,15 @@ function R = recovered_response(g,geo,rad,lambda,mu,fOriginal,t,uBar)
         C.name=B.name; C.V=V; C.A=A; C.U=U;
         C.displacementNorm=sqrt(sum(U.^2,2));
         C.forwardResidual=res;
+        Kref=assemble_stiffness(g.gradient,B.V,mu,lambda);
+        Uref=solve_forward(Kref,B.V,B.A,f,t,uBar,g.isDirichlet);
+        C.referenceU=Uref;
+        C.absolutePredictionError=norm(U-Uref,'fro');
+        C.relativePredictionError=safe_ratio(C.absolutePredictionError,norm(Uref,'fro'));
+        C.relativeForceDifference=zeros(m,1);
+        for s=1:m
+            C.relativeForceDifference(s)=safe_ratio(C.absoluteForceDifference(s),norm(C.Uoriginal(:,:,s),'fro'));
+        end
         C.freeNullity=size(Kff,1)-rank(Kff);
         C.reciprocalCondition=rcond(Kff);
         C.dirichletError=norm(U(g.isDirichlet,:)-uBar(g.isDirichlet,:),'fro');
@@ -979,6 +1024,7 @@ function R = recovered_response(g,geo,rad,lambda,mu,fOriginal,t,uBar)
             'VariableNames',{'Model','Experiment','MaxOriginalU','MaxNewU', ...
             'AbsoluteDifference','LoadDifference','OriginalResidual', ...
             'NewResidual','DifferenceResidual'});
+        comparisonTables{j}.RelativeDifference=C.relativeForceDifference;
     end
     G=R.models(1); B=R.models(2);
     assert(geo.noisePercent == 0 && rad.noisePercent == 0);
@@ -994,6 +1040,11 @@ function R = recovered_response(g,geo,rad,lambda,mu,fOriginal,t,uBar)
         {'AbsoluteDifference','MaxDifference','GeometricResidual','RadialResidual', ...
         'GeometricNullity','RadialNullity','GeometricRcond','RadialRcond', ...
         'GeometricDirichletError','RadialDirichletError'});
+    R.summary.RelativeDifference=safe_ratio(R.D,norm(G.U,'fro'));
+    R.summary.GeometricAbsPrediction=G.absolutePredictionError;
+    R.summary.GeometricRelPrediction=G.relativePredictionError;
+    R.summary.RadialAbsPrediction=B.absolutePredictionError;
+    R.summary.RadialRelPrediction=B.relativePredictionError;
     R.forceComparison=vertcat(comparisonTables{:});
     R.fields=table(p(:,1),p(:,2),f(:,1),f(:,2),G.U(:,1),G.U(:,2), ...
         B.U(:,1),B.U(:,2),R.difference,'VariableNames', ...
@@ -1033,4 +1084,13 @@ function [ul,bounds]=common_response_limits(g,R,scale,geo,rad)
     end
     lo=min(xy,[],1); hi=max(xy,[],1); pad=0.05*max(hi-lo);
     bounds=[lo(1)-pad hi(1)+pad lo(2)-pad hi(2)+pad];
+end
+
+function r = safe_ratio(a,b)
+% Undefined relative error when reference norm is zero.
+    if b==0
+        r=NaN;
+    else
+        r=a/b;
+    end
 end

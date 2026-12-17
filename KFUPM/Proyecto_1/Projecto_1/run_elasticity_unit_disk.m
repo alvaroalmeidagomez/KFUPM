@@ -80,6 +80,16 @@ results = elasticity_unit_disk([], opts);
 % results.geometric(1).eta      % RMS displacement noise over both loads
 % results.response.forceComparison compares the extra load with each force.
 
+%% Export numerical tables
+writetable(results.report,'absolute_weight_errors.csv');
+writetable(results.relativeReport,'relative_weight_errors.csv');
+writetable(results.experimentTable,'errors_per_load.csv');
+writetable(results.displacementReport,'mean_relative_displacement.csv');
+writetable(results.recoveryTable,'inverse_recovery.csv');
+writetable(results.response.summary,'new_force_summary.csv');
+writetable(results.response.forceComparison,'new_force_comparison.csv');
+save('results.mat','results');
+
 %% End of the numerical experiments
 
 disp(' ');
