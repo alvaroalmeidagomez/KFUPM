@@ -122,17 +122,17 @@ addpath(fileparts(mfilename('fullpath')));
 % The program generates the following figures:
 %
 % Figure 1: Cell complex and recovered weights without noise.
-% Figure 2: Absolute MAE and global relative displacement error.
+% Figure 2: Absolute MAE and mean relative displacement error over 20 tests.
 % Figure 3: Mean squared deviations from uniform weights.
-% Figure 4: Relative L2 deviations from uniform weights (percent).
-% Figure 5: Noise-free cumulative volume means and variances.
-% Figure 6: Noise-free cumulative Neumann area means and variances.
+% Tables: recovered versus uniform spatial statistics by weight type.
+% Figure 4: Noise-free cumulative volume means and variances.
+% Figure 5: Noise-free cumulative Neumann area means and variances.
 % Additional tables: consecutive changes and peak vertex variance.
 % Groups: [10 20], [10 20 30], [10 20 30 40], [10 20 30 40 50].
 % RMSE and all-noise variance remain in numerical tables.
 %
 % Numerical tables and figures are automatically saved in
-% the cube_validation_results directory.
+% the cube_validation_results_statistics directory.
 
 tic;
 
@@ -148,5 +148,5 @@ disp('Numerical experiments completed.');
 disp('============================================================');
 fprintf('Total computational time: %.2f seconds\n', elapsedTime);
 fprintf('Total computational time: %.2f minutes\n', elapsedTime/60);
-disp('Results directory: cube_validation_results');
+disp('Results directory: cube_validation_results_statistics');
 disp('============================================================');

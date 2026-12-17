@@ -11,7 +11,7 @@ P=[P;.02+.96*rand(N-nb,3)]; DT=delaunayTriangulation(P); T=DT.ConnectivityList; 
 D=find(P(:,3)==0); boundary=unique(B(:)); J=setdiff(boundary,D); nA=numel(J); L=N+nA;
 free=setdiff((1:3*N)',reshape(bsxfun(@plus,3*D'-2,(0:2)'),[],1));
 %% Cell complex information
-out='cube_validation_results'; if ~exist(out,'dir'), mkdir(out); end
+out='cube_validation_results_statistics'; if ~exist(out,'dir'), mkdir(out); end
 CellComplexInfo=cell_complex_information(P,T,E,B,D,J,free);
 fprintf('\n============================================================\n');
 fprintf('CELL COMPLEX INFORMATION\n');
@@ -82,8 +82,9 @@ for r=1:repeats
    pred=zeros(3*N,20); pred(free,:)=Y(:,keep)*bsxfun(@rdivide,Y(:,keep)'*rhs(free,:),dd(keep));
    forwardResidual(idx,p,r)=mean(sqrt(sum((Sf*pred(free,:)-rhs(free,:)).^2,1)));
    err=pred-U(:,test); point=sqrt(sum(reshape(err.^2,3,N,20),1)); individual(:,idx,p,r)=reshape(mean(point,2),20,1);
-   MAE(idx,p,r)=mean(point(:)); RMS(idx,p,r)=sqrt(mean(point(:).^2)); REL(idx,p,r)=100*norm(err,'fro')/norm(U(:,test),'fro');
+   MAE(idx,p,r)=mean(point(:)); RMS(idx,p,r)=sqrt(mean(point(:).^2));
     individualRel(:,idx,p,r)=100*sqrt(sum(err.^2,1))'./sqrt(sum(U(:,test).^2,1))';
+    REL(idx,p,r)=mean(individualRel(:,idx,p,r));
     individualRMSE(:,idx,p,r)=reshape(sqrt(mean(point.^2,2)),20,1);
    fprintf('Repeat %d | m=%d | noise=%g%% | MAE=%.4e\n',r,s,noise(p),MAE(idx,p,r));
   end
@@ -105,10 +106,10 @@ colormap(parula); print(fig,fullfile(out,'figure1_weights.png'),'-dpng','-r200')
 % Figure 2: absolute and relative displacement errors in one image.
 fig=figure(2); set(fig,'Color','w','Position',[50 50 1450 850]);
 axes('Position',[.09 .59 .80 .30]); heatmap_values(noise,sizes,mean(MAE,3),'Mean absolute test displacement error (MAE)',false);
-axes('Position',[.09 .12 .80 .30]); heatmap_values(noise,sizes,mean(REL,3),'Global relative test displacement error (%)',true);
+axes('Position',[.09 .12 .80 .30]); heatmap_values(noise,sizes,mean(REL,3),'Mean relative test displacement error (%) - 20 test cases',true);
 print(fig,fullfile(out,'figure2_test_error.png'),'-dpng','-r200');
 [mgrid,pgrid]=ndgrid(sizes,noise); avg=mean(MAE,3); sd=std(MAE,0,3); rel=mean(REL,3); rm=mean(RMS,3); rr=mean(residual,3); nr=mean(nullity,3); fr=min(forwardRank,[],3); fres=mean(forwardResidual,3);
-Summary=table(mgrid(:),pgrid(:),avg(:),sd(:),rel(:),rm(:),rr(:),nr(:),fr(:),fres(:),'VariableNames',{'TrainingSize','NoisePercent','TestMAE','NoiseRepeatSD','GlobalRelativeL2Percent','TestRMSE','TrainingResidualRMS','MeanNumericalNullity','MinForwardRank','ForwardResidualMean'}); 
+Summary=table(mgrid(:),pgrid(:),avg(:),sd(:),rel(:),rm(:),rr(:),nr(:),fr(:),fres(:),'VariableNames',{'TrainingSize','NoisePercent','TestMAE','NoiseRepeatSD','MeanRelativeL2Percent','TestRMSE','TrainingResidualRMS','MeanNumericalNullity','MinForwardRank','ForwardResidualMean'}); 
 TestCases=array2table([test(:),reshape(mean(individual(:,:,1,:),4),20,5)],'VariableNames',{'SolutionID','MAE_m10','MAE_m20','MAE_m30','MAE_m40','MAE_m50'}); disp(TestCases); writetable(TestCases,fullfile(out,'noise_free_test_cases.csv'));
 writetable(array2table([P,W(1:N,:),expandA(W(N+1:end,:),J,N)],'VariableNames',{'X','Y','Z','V10','V20','V30','V40','V50','A10','A20','A30','A40','A50'}),fullfile(out,'noise_free_weights.csv'));
 % Compare recovered weights with globally uniform admissible weights.
@@ -135,18 +136,20 @@ end
 print(fig,fullfile(out,'figure3_uniform_weight_mse.png'),'-dpng','-r200');
 UniformWeights=table(P(:,1),P(:,2),P(:,3),ones(N,1)/N,expandA(5*ones(nA,1)/nA,J,N),'VariableNames',{'X','Y','Z','UniformV','UniformA'});
 writetable(UniformWeights,fullfile(out,'uniform_weights.csv'));
-% Relative deviations from uniform reference (not exact weights).
-RV=100*sqrt(MSEV)/(1/N); RA=100*sqrt(MSEA)/(5/nA);
-RelativeWeightErrors=table(mgrid(:),pgrid(:),reshape(mean(RV,3),[],1), ...
- reshape(mean(RA,3),[],1),reshape(std(RV,0,3),[],1),reshape(std(RA,0,3),[],1), ...
- 'VariableNames',{'TrainingSize','NoisePercent','VolumeRelativeL2Percent','AreaRelativeL2Percent','VolumeRelativeSD','AreaRelativeSD'});
-disp(RelativeWeightErrors); writetable(RelativeWeightErrors,fullfile(out,'uniform_weight_relative.csv'));
-WeightComparison=[WeightErrors RelativeWeightErrors(:,3:end)];
-writetable(WeightComparison,fullfile(out,'uniform_weight_comparison.csv'));
+% Spatial statistics for each reconstruction, then average over repeats.
+VolumeStatisticsByRepeat=weight_statistics(weights(1:N,:,:,:),sizes,noise,repeats,1/N);
+AreaStatisticsByRepeat=weight_statistics(weights(N+1:end,:,:,:),sizes,noise,repeats,5/nA);
+VolumeStatistics=summarize_weight_statistics(VolumeStatisticsByRepeat,sizes,noise);
+AreaStatistics=summarize_weight_statistics(AreaStatisticsByRepeat,sizes,noise);
+disp(VolumeStatistics); disp(AreaStatistics);
+writetable(VolumeStatistics,fullfile(out,'volume_weight_statistics.csv'));
+writetable(AreaStatistics,fullfile(out,'area_weight_statistics.csv'));
+writetable(VolumeStatisticsByRepeat,fullfile(out,'volume_weight_statistics_by_repeat.csv'));
+writetable(AreaStatisticsByRepeat,fullfile(out,'area_weight_statistics_by_repeat.csv'));
 Summary.Properties.VariableNames{'NoiseRepeatSD'}='TestMAE_SD';
-Summary.GlobalRelativeSD=reshape(std(REL,0,3),[],1);
+Summary.MeanRelativeL2_SD=reshape(std(REL,0,3),[],1);
 Summary.TestRMSE_SD=reshape(std(RMS,0,3),[],1);
-Summary=Summary(:,{'TrainingSize','NoisePercent','TestMAE','TestMAE_SD','GlobalRelativeL2Percent','GlobalRelativeSD','TestRMSE','TestRMSE_SD','TrainingResidualRMS','MeanNumericalNullity','MinForwardRank','ForwardResidualMean'});
+Summary=Summary(:,{'TrainingSize','NoisePercent','TestMAE','TestMAE_SD','MeanRelativeL2Percent','MeanRelativeL2_SD','TestRMSE','TestRMSE_SD','TrainingResidualRMS','MeanNumericalNullity','MinForwardRank','ForwardResidualMean'});
 disp(Summary); writetable(Summary,fullfile(out,'summary.csv'));
 % Per-test metrics for every configuration and realization.
 [si,mi,pi,ri]=ndgrid(1:numel(test),1:numel(sizes),1:numel(noise),1:repeats);
@@ -157,11 +160,6 @@ writetable(TestAll,fullfile(out,'all_test_cases.csv'));
 TestCasesRelative=array2table([test(:),reshape(individualRel(:,:,1,1),20,5)], ...
  'VariableNames',{'SolutionID','REL_m10','REL_m20','REL_m30','REL_m40','REL_m50'});
 writetable(TestCasesRelative,fullfile(out,'noise_free_test_cases_relative.csv'));
-% Figure 4: relative counterpart of Figure 3.
-fig=figure(4); set(fig,'Color','w','Position',[50 50 1450 850]);
-axes('Position',[.09 .59 .80 .30]); heatmap_values(noise,sizes,mean(RV,3),'Volume weights: relative L2 deviation from uniform (%)',true);
-axes('Position',[.09 .12 .80 .30]); heatmap_values(noise,sizes,mean(RA,3),'Area weights: relative L2 deviation from uniform (%)',true);
-print(fig,fullfile(out,'figure4_uniform_weight_relative.png'),'-dpng','-r200');
 % Population variance across the five selected m values, within each repeat.
 % Average these variances over repeats; do not mix noise and m variation.
 VarByRepeat=reshape(var(weights,1,2),L,numel(noise),repeats);
@@ -209,9 +207,9 @@ CumulativeSummary=[table(groups,types,'VariableNames',{'TrainingSizes','WeightTy
     array2table(cs,'VariableNames',{'NumReconstructions','MaxTrainingSize','SumMeanWeights','SpatialMeanWeight','SpatialMeanVariance','MaxVertexVariance','RMSVertexSD','SpatialMeanNormalizedVariance'})];
 disp(CumulativeSummary);
 writetable(CumulativeSummary,fullfile(out,'noise_free_cumulative_summary.csv'));
-% Figures 5 and 6: separate volume and Neumann area statistics.
-statistics_figure(5,P,T,D,1:N,CumMean(1:N,:),CumVar(1:N,:),GroupLabels,'Volume',out,'figure5_volume_statistics.png');
-statistics_figure(6,P,T,D,J,CumMean(N+1:end,:),CumVar(N+1:end,:),GroupLabels,'Area',out,'figure6_area_statistics.png');
+% Figures 4 and 5: separate volume and Neumann area statistics.
+statistics_figure(4,P,T,D,1:N,CumMean(1:N,:),CumVar(1:N,:),GroupLabels,'Volume',out,'figure4_volume_statistics.png');
+statistics_figure(5,P,T,D,J,CumMean(N+1:end,:),CumVar(N+1:end,:),GroupLabels,'Area',out,'figure5_area_statistics.png');
 % Additional diagnostics: consecutive reconstruction changes, noise-free.
 ChangeData=zeros(2*ng,9); ChangeType=cell(2*ng,1);
 for g=1:ng
@@ -235,7 +233,7 @@ for g=1:ng
 end
 PeakStatistics=[CumulativeSummary(:,{'TrainingSizes','WeightType'}),table(PeakVertex,PeakVariance)];
 writetable(PeakStatistics,fullfile(out,'noise_free_peak_variance.csv'));
-save(fullfile(out,'results.mat'),'P','T','E','B','D','J','CellComplexInfo','U','F','Tr','coeff','ex','train','test','sizes','noise','repeats','weights','MAE','REL','RMS','residual','nullity','flags','forwardRank','forwardResidual','individual','Summary','TestCases','WeightErrors','WeightComparison','UniformWeights','MSEV','MSEA','RV','RA','RelativeWeightErrors','individualRel','individualRMSE','TestAll','TestCasesRelative','VarByRepeat','VarM','VarRelative','VarianceTable','AllWeights','w0','CumMean','CumVar','CumSD','CumNormalizedVar','CumulativeStats','CumulativeSummary','GroupLabels','ends','ConsecutiveChanges','PeakStatistics'); fprintf('Results saved in %s\n',out);
+save(fullfile(out,'results.mat'),'P','T','E','B','D','J','CellComplexInfo','U','F','Tr','coeff','ex','train','test','sizes','noise','repeats','weights','MAE','REL','RMS','residual','nullity','flags','forwardRank','forwardResidual','individual','Summary','TestCases','WeightErrors','UniformWeights','MSEV','MSEA','VolumeStatistics','AreaStatistics','VolumeStatisticsByRepeat','AreaStatisticsByRepeat','individualRel','individualRMSE','TestAll','TestCasesRelative','VarByRepeat','VarM','VarRelative','VarianceTable','AllWeights','w0','CumMean','CumVar','CumSD','CumNormalizedVar','CumulativeStats','CumulativeSummary','GroupLabels','ends','ConsecutiveChanges','PeakStatistics'); fprintf('Results saved in %s\n',out);
 end
 function A=expandA(w,J,N)
 A=zeros(N,size(w,2)); A(J,:)=w;
@@ -361,4 +359,31 @@ for row=1:2
 end
 colormap(fig,parula); drawnow;
 print(fig,fullfile(out,filename),'-dpng','-r200');
+end
+
+function T=weight_statistics(W,sizes,noise,repeats,u)
+% Each row describes one spatial distribution, not pooled realizations.
+n=size(W,1); rows=numel(sizes)*(1+(numel(noise)-1)*repeats);
+A=zeros(rows,15); k=0;
+for j=1:numel(noise)
+    nr=repeats; if noise(j)==0, nr=1; end
+    for i=1:numel(sizes)
+        for r=1:nr
+            w=W(:,i,j,r); k=k+1;
+            A(k,:)=[sizes(i),noise(j),r,mean(w),var(w,1),std(w,1),min(w),max(w),sum(w),u,0,0,u,u,n*u];
+        end
+    end
+end
+T=array2table(A,'VariableNames',{'TrainingSize','NoisePercent','Repeat','RecoveredMean','RecoveredVariance','RecoveredSD','RecoveredMin','RecoveredMax','RecoveredSum','UniformMean','UniformVariance','UniformSD','UniformMin','UniformMax','UniformSum'});
+end
+
+function T=summarize_weight_statistics(B,sizes,noise)
+% Mean of spatial statistics across independent noise realizations.
+[m,p]=ndgrid(sizes,noise); A=zeros(numel(m),13);
+for k=1:numel(m)
+    ix=B.TrainingSize==m(k) & B.NoisePercent==p(k);
+    A(k,:)=[sum(ix),mean(B{ix,4:end},1)];
+end
+T=[table(m(:),p(:),'VariableNames',{'TrainingSize','NoisePercent'}), ...
+    array2table(A,'VariableNames',[{'NumRealizations'},B.Properties.VariableNames(4:end)])];
 end
