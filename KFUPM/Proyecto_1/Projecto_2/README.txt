@@ -39,7 +39,7 @@ compared with the analytical fields using mean nodal Euclidean error
 Output files (cube_validation_results/)
 --------------------------------------
 figure1_weights.png       Mesh and noise-free recovered weights.
-figure2_test_error.png    Test MAE versus sample size and noise.
+figure2_test_error.png    Test MAE (top) and global relative L2 error (bottom).
 summary.csv              Errors and numerical diagnostics.
 noise_free_test_cases.csv Individual test errors without noise.
 noise_free_weights.csv   Recovered volume and boundary weights.
@@ -61,3 +61,63 @@ Additional outputs:
   figure3_uniform_weight_mse.png: both MSE heatmaps.
   uniform_weight_mse.csv: MSE and standard deviations for all 55 configurations.
   uniform_weights.csv: uniform reference weights at every vertex.
+
+ADDITIONAL OUTPUTS
+Global relative displacement error (%) = 100*norm(pred-U,Fro)/norm(U,Fro),
+computed across all test vertices, components and fields for each repeat,
+then averaged over repeats. Per-case relative errors use each field separately.
+Relative weight deviation (%) = 100*norm(w-w_uniform,2)/norm(w_uniform,2),
+computed separately for volume and Neumann area weights, then averaged.
+Uniform weights are references, not ground truth.
+Vertexwise variance uses the population variance across m=10,20,30,40,50
+within each repeat and noise level, averaged over repeats. Normalized variance
+divides by the squared uniform reference weight. This is dimensionless.
+Area variance is defined only on Neumann vertices. Variance is not a proof
+of inverse stability; it measures sensitivity to the selected training sizes.
+figure4_uniform_weight_relative.png: relative weight deviations (two panels).
+Six figures are generated. All-noise variance and RMSE remain in numerical tables.
+uniform_weight_comparison.csv: combined MSE and relative weight deviations.
+uniform_weight_relative.csv: relative weight deviations and repeat SD.
+all_test_cases.csv: per-case MAE, RMSE and relative L2 for all runs.
+noise_free_test_cases_relative.csv: per-case relative errors without noise.
+vertex_variance_across_m.csv: absolute and normalized vertex variance.
+all_recovered_weights.csv: all weights and nodal deviations from uniform.
+summary.csv also includes global relative error and repeat SD.
+Zero-noise repetitions are identical copies, not independent experiments.
+No MATLAB execution was performed for this revision.
+
+Use a fresh results directory or remove old figures manually before rerunning.
+
+NOISE-FREE CUMULATIVE STATISTICS
+For each vertex, use the recovered weights at m=10,20; then 10,20,30;
+then 10,20,30,40; and finally 10,20,30,40,50. These are nested training
+sizes on the same fixed mesh, not different vertex counts.
+Mean = sum(w)/k; population variance = sum((w-mean).^2)/k.
+Only the first zero-noise repeat is used (other repeats are copies).
+Volume and area are treated separately; area uses Neumann vertices only.
+Normalized variance divides by the squared uniform reference.
+figure5_volume_statistics.png: mesh and two rows of volume mean/variance.
+figure6_area_statistics.png: mesh and two rows of Neumann area mean/variance.
+Both figures use four groups and a shared color scale within each row.
+noise_free_cumulative_vertex_statistics.csv: per-vertex mean, variance, SD
+and normalized variance for every group.
+noise_free_cumulative_summary.csv: spatial summaries for each group/type,
+including total mean weights, spatial mean and maximum variance.
+results.mat includes all cumulative arrays and both tables.
+The statistics describe variation across nested reconstructions, not
+independent samples or a proof of convergence or stability.
+MATLAB execution has not been verified.
+
+ADDITIONAL NOISE-FREE DIAGNOSTICS
+noise_free_volume_statistics.csv and noise_free_area_statistics.csv:
+separate vertexwise cumulative statistics by weight type.
+noise_free_consecutive_changes.csv: absolute and relative L2 changes between
+consecutive training sizes, mean and maximum absolute nodal changes,
+distance to the m=50 reconstruction and cumulative mean deviation from
+uniform weights. Relative consecutive changes use the previous weight
+vector as denominator. The m=50 reconstruction is a reference, not truth.
+noise_free_peak_variance.csv: vertex ID and maximum variance per group/type
+(first vertex in case of a tie). Both new diagnostic tables are in results.mat.
+Six figures are generated; remove obsolete PNGs from previous runs manually.
+Layout was revised with explicit axes and heading positions; MATLAB rendering
+and execution have not been verified.

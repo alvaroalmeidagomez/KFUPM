@@ -54,7 +54,7 @@ order=randperm(70); train=order(1:50); test=order(51:end); sizes=10:10:50; noise
 % Same noise realization across nested subsets and scaled noise levels.
 H=zeros(2,L); H(1,1:N)=1; H(2,N+1:end)=1; target=[1;5]; w0=[ones(N,1)/N;5*ones(nA,1)/nA];
 opts=optimoptions('quadprog','Algorithm','interior-point-convex','Display','off');
-MAE=nan(5,11,repeats); REL=MAE; RMS=MAE; residual=MAE; nullity=MAE; flags=MAE; forwardRank=MAE; forwardResidual=MAE; weights=nan(L,5,11,repeats); individual=nan(20,5,11,repeats);
+MAE=nan(5,11,repeats); REL=MAE; RMS=MAE; residual=MAE; nullity=MAE; flags=MAE; forwardRank=MAE; forwardResidual=MAE; weights=nan(L,5,11,repeats); individual=nan(20,5,11,repeats); individualRel=individual; individualRMSE=individual;
 for r=1:repeats
  Z=randn(3*N,50); Z(setdiff(1:3*N,free),:)=0;
  for s=1:50, Z(:,s)=Z(:,s)*norm(U(:,train(s)))/norm(Z(:,s)); end
@@ -65,7 +65,7 @@ for r=1:repeats
  end
  for p=1:numel(noise)
   if p==1 && r>1
-   MAE(:,p,r)=MAE(:,p,1); REL(:,p,r)=REL(:,p,1); RMS(:,p,r)=RMS(:,p,1); residual(:,p,r)=residual(:,p,1); nullity(:,p,r)=nullity(:,p,1); flags(:,p,r)=flags(:,p,1); forwardRank(:,p,r)=forwardRank(:,p,1); forwardResidual(:,p,r)=forwardResidual(:,p,1); weights(:,:,p,r)=weights(:,:,p,1); individual(:,:,p,r)=individual(:,:,p,1); continue;
+   MAE(:,p,r)=MAE(:,p,1); REL(:,p,r)=REL(:,p,1); RMS(:,p,r)=RMS(:,p,1); residual(:,p,r)=residual(:,p,1); nullity(:,p,r)=nullity(:,p,1); flags(:,p,r)=flags(:,p,1); forwardRank(:,p,r)=forwardRank(:,p,1); forwardResidual(:,p,r)=forwardResidual(:,p,1); weights(:,:,p,r)=weights(:,:,p,1); individual(:,:,p,r)=individual(:,:,p,1); individualRel(:,:,p,r)=individualRel(:,:,p,1); individualRMSE(:,:,p,r)=individualRMSE(:,:,p,1); continue;
   end
   Q=zeros(L); idx=0;
   for s=1:50
@@ -82,29 +82,33 @@ for r=1:repeats
    pred=zeros(3*N,20); pred(free,:)=Y(:,keep)*bsxfun(@rdivide,Y(:,keep)'*rhs(free,:),dd(keep));
    forwardResidual(idx,p,r)=mean(sqrt(sum((Sf*pred(free,:)-rhs(free,:)).^2,1)));
    err=pred-U(:,test); point=sqrt(sum(reshape(err.^2,3,N,20),1)); individual(:,idx,p,r)=reshape(mean(point,2),20,1);
-   MAE(idx,p,r)=mean(point(:)); RMS(idx,p,r)=sqrt(mean(point(:).^2)); REL(idx,p,r)=100*mean(sqrt(sum(err.^2,1))./sqrt(sum(U(:,test).^2,1)));
+   MAE(idx,p,r)=mean(point(:)); RMS(idx,p,r)=sqrt(mean(point(:).^2)); REL(idx,p,r)=100*norm(err,'fro')/norm(U(:,test),'fro');
+    individualRel(:,idx,p,r)=100*sqrt(sum(err.^2,1))'./sqrt(sum(U(:,test).^2,1))';
+    individualRMSE(:,idx,p,r)=reshape(sqrt(mean(point.^2,2)),20,1);
    fprintf('Repeat %d | m=%d | noise=%g%% | MAE=%.4e\n',r,s,noise(p),MAE(idx,p,r));
   end
  end
 end
 % Figure 1: mesh and noise-free recovered weights, shared scales by row.
 fig=figure(1); set(fig,'Color','w','Position',[30 50 1550 760]); W=weights(:,:,1,1); vmax=max(max(W(1:N,:))); amax=max(max(W(N+1:end,:)));
-ax=axes('Position',[.015 .32 .15 .38]); tetramesh(T,P,'FaceAlpha',.025,'EdgeAlpha',.22); hold on; scatter3(P(D,1),P(D,2),P(D,3),14,'r','filled'); cubeaxes; title('Cell complex');
-annotation(fig,'textbox',[.005 .22 .17 .07],'String','\color{red}\bullet \color{black}Dirichlet vertices (z = 0)','Interpreter','tex','EdgeColor','none','HorizontalAlignment','center','FontSize',10);
+ax=axes('Position',[.035 .36 .12 .29]); tetramesh(T,P,'FaceAlpha',.025,'EdgeAlpha',.22); hold on; scatter3(P(D,1),P(D,2),P(D,3),14,'r','filled'); cubeaxes; title('Cell complex');
+annotation(fig,'textbox',[.01 .23 .17 .07],'String','\color{red}\bullet \color{black}Dirichlet vertices (z = 0)','Interpreter','tex','EdgeColor','none','HorizontalAlignment','center','FontSize',10);
 for i=1:5
  for row=1:2
-  ax=axes('Position',[.18+(i-1)*.15,.55-(row-1)*.45,.14,.35]);
+  ax=axes('Position',[.19+(i-1)*.145,.59-(row-1)*.46,.115,.28]);
   if row==1, ids=1:N; vals=W(1:N,i); mx=vmax; else, ids=J; vals=W(N+1:end,i); mx=amax; end
   scatter3(P(ids,1),P(ids,2),P(ids,3),28,vals,'filled'); cubeaxes; caxis([0 max(mx,eps)]); title(sprintf('%s: m = %d',char('V'+0*(row-1)),sizes(i))); if row==2, title(sprintf('A: m = %d',sizes(i))); end
   if i==5, pos=get(ax,'Position'); cb=colorbar; set(ax,'Position',pos); set(cb,'Position',[.945,pos(2),.012,pos(4)]); end
  end
 end
 colormap(parula); print(fig,fullfile(out,'figure1_weights.png'),'-dpng','-r200');
-fig=figure(2); set(fig,'Color','w','Position',[100 100 1050 550]); imagesc(noise,sizes,mean(MAE,3)); axis xy; set(gca,'XTick',noise,'YTick',sizes,'FontSize',12); xlabel('Training displacement noise (%)'); ylabel('Number of training solutions'); title('Mean absolute test displacement error'); colorbar;
-for i=1:5, for p=1:11, text(noise(p),sizes(i),sprintf('%.2e',mean(MAE(i,p,:))),'HorizontalAlignment','center','FontSize',8,'Color','w','FontWeight','bold'); end, end
+% Figure 2: absolute and relative displacement errors in one image.
+fig=figure(2); set(fig,'Color','w','Position',[50 50 1450 850]);
+axes('Position',[.09 .59 .80 .30]); heatmap_values(noise,sizes,mean(MAE,3),'Mean absolute test displacement error (MAE)',false);
+axes('Position',[.09 .12 .80 .30]); heatmap_values(noise,sizes,mean(REL,3),'Global relative test displacement error (%)',true);
 print(fig,fullfile(out,'figure2_test_error.png'),'-dpng','-r200');
 [mgrid,pgrid]=ndgrid(sizes,noise); avg=mean(MAE,3); sd=std(MAE,0,3); rel=mean(REL,3); rm=mean(RMS,3); rr=mean(residual,3); nr=mean(nullity,3); fr=min(forwardRank,[],3); fres=mean(forwardResidual,3);
-Summary=table(mgrid(:),pgrid(:),avg(:),sd(:),rel(:),rm(:),rr(:),nr(:),fr(:),fres(:),'VariableNames',{'TrainingSize','NoisePercent','TestMAE','NoiseRepeatSD','RelativeErrorPercent','TestRMSE','TrainingResidualRMS','MeanNumericalNullity','MinForwardRank','ForwardResidualMean'}); disp(Summary); writetable(Summary,fullfile(out,'summary.csv'));
+Summary=table(mgrid(:),pgrid(:),avg(:),sd(:),rel(:),rm(:),rr(:),nr(:),fr(:),fres(:),'VariableNames',{'TrainingSize','NoisePercent','TestMAE','NoiseRepeatSD','GlobalRelativeL2Percent','TestRMSE','TrainingResidualRMS','MeanNumericalNullity','MinForwardRank','ForwardResidualMean'}); 
 TestCases=array2table([test(:),reshape(mean(individual(:,:,1,:),4),20,5)],'VariableNames',{'SolutionID','MAE_m10','MAE_m20','MAE_m30','MAE_m40','MAE_m50'}); disp(TestCases); writetable(TestCases,fullfile(out,'noise_free_test_cases.csv'));
 writetable(array2table([P,W(1:N,:),expandA(W(N+1:end,:),J,N)],'VariableNames',{'X','Y','Z','V10','V20','V30','V40','V50','A10','A20','A30','A40','A50'}),fullfile(out,'noise_free_weights.csv'));
 % Compare recovered weights with globally uniform admissible weights.
@@ -118,9 +122,9 @@ sdV=std(MSEV,0,3); sdA=std(MSEA,0,3);
 WeightErrors=table(mgrid(:),pgrid(:),meanV(:),meanA(:),sdV(:),sdA(:), ...
  'VariableNames',{'TrainingSize','NoisePercent','VolumeMSE','BoundaryMSE','VolumeMSE_SD','BoundaryMSE_SD'});
 disp(WeightErrors); writetable(WeightErrors,fullfile(out,'uniform_weight_mse.csv'));
-fig=figure(3); set(fig,'Color','w','Position',[50 50 1450 650]);
+fig=figure(3); set(fig,'Color','w','Position',[50 50 1450 850]);
 for k=1:2
- ax=subplot(2,1,k); if k==1, data=meanV; ttl='Volume weights: MSE relative to uniform weights'; else, data=meanA; ttl='Boundary weights: MSE relative to uniform weights'; end
+ ax=axes('Position',[.09 .59-(k-1)*.47 .80 .30]); if k==1, data=meanV; ttl='Volume weights: MSE against uniform reference'; else, data=meanA; ttl='Boundary weights: MSE against uniform reference'; end
  imagesc(noise,sizes,data); axis xy; colorbar; title(ttl); xlabel('Training displacement noise (%)'); ylabel('Training solutions');
  set(ax,'XTick',noise,'YTick',sizes,'FontSize',11);
  for i=1:5, for j=1:11
@@ -131,13 +135,113 @@ end
 print(fig,fullfile(out,'figure3_uniform_weight_mse.png'),'-dpng','-r200');
 UniformWeights=table(P(:,1),P(:,2),P(:,3),ones(N,1)/N,expandA(5*ones(nA,1)/nA,J,N),'VariableNames',{'X','Y','Z','UniformV','UniformA'});
 writetable(UniformWeights,fullfile(out,'uniform_weights.csv'));
-save(fullfile(out,'results.mat'),'P','T','E','B','D','J','CellComplexInfo','U','F','Tr','coeff','ex','train','test','sizes','noise','repeats','weights','MAE','REL','RMS','residual','nullity','flags','forwardRank','forwardResidual','individual','Summary','TestCases','WeightErrors','UniformWeights','MSEV','MSEA'); fprintf('Results saved in %s\n',out);
+% Relative deviations from uniform reference (not exact weights).
+RV=100*sqrt(MSEV)/(1/N); RA=100*sqrt(MSEA)/(5/nA);
+RelativeWeightErrors=table(mgrid(:),pgrid(:),reshape(mean(RV,3),[],1), ...
+ reshape(mean(RA,3),[],1),reshape(std(RV,0,3),[],1),reshape(std(RA,0,3),[],1), ...
+ 'VariableNames',{'TrainingSize','NoisePercent','VolumeRelativeL2Percent','AreaRelativeL2Percent','VolumeRelativeSD','AreaRelativeSD'});
+disp(RelativeWeightErrors); writetable(RelativeWeightErrors,fullfile(out,'uniform_weight_relative.csv'));
+WeightComparison=[WeightErrors RelativeWeightErrors(:,3:end)];
+writetable(WeightComparison,fullfile(out,'uniform_weight_comparison.csv'));
+Summary.Properties.VariableNames{'NoiseRepeatSD'}='TestMAE_SD';
+Summary.GlobalRelativeSD=reshape(std(REL,0,3),[],1);
+Summary.TestRMSE_SD=reshape(std(RMS,0,3),[],1);
+Summary=Summary(:,{'TrainingSize','NoisePercent','TestMAE','TestMAE_SD','GlobalRelativeL2Percent','GlobalRelativeSD','TestRMSE','TestRMSE_SD','TrainingResidualRMS','MeanNumericalNullity','MinForwardRank','ForwardResidualMean'});
+disp(Summary); writetable(Summary,fullfile(out,'summary.csv'));
+% Per-test metrics for every configuration and realization.
+[si,mi,pi,ri]=ndgrid(1:numel(test),1:numel(sizes),1:numel(noise),1:repeats);
+TestAll=table(reshape(test(si(:)),[],1),reshape(sizes(mi(:)),[],1), ...
+ reshape(noise(pi(:)),[],1),ri(:),individual(:),individualRMSE(:),individualRel(:), ...
+ 'VariableNames',{'SolutionID','TrainingSize','NoisePercent','Repeat','MAE','RMSE','RelativeL2Percent'});
+writetable(TestAll,fullfile(out,'all_test_cases.csv'));
+TestCasesRelative=array2table([test(:),reshape(individualRel(:,:,1,1),20,5)], ...
+ 'VariableNames',{'SolutionID','REL_m10','REL_m20','REL_m30','REL_m40','REL_m50'});
+writetable(TestCasesRelative,fullfile(out,'noise_free_test_cases_relative.csv'));
+% Figure 4: relative counterpart of Figure 3.
+fig=figure(4); set(fig,'Color','w','Position',[50 50 1450 850]);
+axes('Position',[.09 .59 .80 .30]); heatmap_values(noise,sizes,mean(RV,3),'Volume weights: relative L2 deviation from uniform (%)',true);
+axes('Position',[.09 .12 .80 .30]); heatmap_values(noise,sizes,mean(RA,3),'Area weights: relative L2 deviation from uniform (%)',true);
+print(fig,fullfile(out,'figure4_uniform_weight_relative.png'),'-dpng','-r200');
+% Population variance across the five selected m values, within each repeat.
+% Average these variances over repeats; do not mix noise and m variation.
+VarByRepeat=reshape(var(weights,1,2),L,numel(noise),repeats);
+VarM=mean(VarByRepeat,3);
+VarRelative=bsxfun(@rdivide,VarM,w0.^2); % dimensionless, not percent
+[vi,ni]=ndgrid(1:L,1:numel(noise)); ids=[(1:N)';J(:)]; kind=[repmat({'Volume'},N,1);repmat({'Area'},nA,1)];
+vertex=ids(vi(:)); xyz=P(vertex,:);
+VarianceTable=table(vertex,kind(vi(:)),xyz(:,1),xyz(:,2),xyz(:,3),reshape(noise(ni(:)),[],1),VarM(:),VarRelative(:), ...
+ 'VariableNames',{'VertexID','WeightType','X','Y','Z','NoisePercent','VarianceAcrossM','NormalizedVarianceAcrossM'});
+writetable(VarianceTable,fullfile(out,'vertex_variance_across_m.csv'));
+% All recovered weights and their absolute/relative deviations at each vertex.
+[wi,mi,pi,ri]=ndgrid(1:L,1:numel(sizes),1:numel(noise),1:repeats);
+ref=w0(wi(:)); vertex=ids(wi(:));
+AllWeights=table(vertex,kind(wi(:)),reshape(sizes(mi(:)),[],1),reshape(noise(pi(:)),[],1),ri(:),weights(:),ref,abs(weights(:)-ref),100*abs(weights(:)-ref)./ref, ...
+ 'VariableNames',{'VertexID','WeightType','TrainingSize','NoisePercent','Repeat','RecoveredWeight','UniformReference','AbsoluteDeviation','RelativeDeviationPercent'});
+writetable(AllWeights,fullfile(out,'all_recovered_weights.csv'));
+% Cumulative vertexwise statistics for noise-free reconstructions.
+% Each column of W is one inverse solution, not an individual training field.
+W=weights(:,:,1,1); ends=2:numel(sizes); ng=numel(ends);
+CumMean=zeros(L,ng); CumVar=CumMean;
+for g=1:ng
+    CumMean(:,g)=mean(W(:,1:ends(g)),2);
+    CumVar(:,g)=var(W(:,1:ends(g)),1,2); % population variance
+end
+CumSD=sqrt(CumVar);
+CumNormalizedVar=bsxfun(@rdivide,CumVar,w0.^2);
+[wi,gi]=ndgrid(1:L,1:ng); vertex=ids(wi(:)); xyz=P(vertex,:);
+GroupLabels=arrayfun(@(k) sprintf('%d ',sizes(1:k)),ends,'UniformOutput',false);
+GroupLabels=cellfun(@strtrim,GroupLabels,'UniformOutput',false);
+CumulativeStats=table(vertex,kind(wi(:)),xyz(:,1),xyz(:,2),xyz(:,3), ...
+    reshape(GroupLabels(gi(:)),[],1),reshape(ends(gi(:)),[],1), ...
+    reshape(sizes(ends(gi(:))),[],1),CumMean(:),CumVar(:),CumSD(:),CumNormalizedVar(:), ...
+    'VariableNames',{'VertexID','WeightType','X','Y','Z','TrainingSizes','NumReconstructions','MaxTrainingSize','MeanWeight','PopulationVariance','StandardDeviation','NormalizedVariance'});
+writetable(CumulativeStats,fullfile(out,'noise_free_cumulative_vertex_statistics.csv'));
+% Spatial summaries of the vertexwise statistics, separately by weight type.
+cs=zeros(2*ng,8); types=cell(2*ng,1); groups=types;
+for g=1:ng
+    for t=1:2
+        if t==1, ix=1:N; types{2*g-2+t}='Volume'; else, ix=N+1:L; types{2*g-2+t}='Area'; end
+        k=2*g-2+t; groups{k}=GroupLabels{g}; v=CumVar(ix,g); a=CumMean(ix,g);
+        cs(k,:)=[ends(g),sizes(ends(g)),sum(a),mean(a),mean(v),max(v),sqrt(mean(v)),mean(CumNormalizedVar(ix,g))];
+    end
+end
+CumulativeSummary=[table(groups,types,'VariableNames',{'TrainingSizes','WeightType'}), ...
+    array2table(cs,'VariableNames',{'NumReconstructions','MaxTrainingSize','SumMeanWeights','SpatialMeanWeight','SpatialMeanVariance','MaxVertexVariance','RMSVertexSD','SpatialMeanNormalizedVariance'})];
+disp(CumulativeSummary);
+writetable(CumulativeSummary,fullfile(out,'noise_free_cumulative_summary.csv'));
+% Figures 5 and 6: separate volume and Neumann area statistics.
+statistics_figure(5,P,T,D,1:N,CumMean(1:N,:),CumVar(1:N,:),GroupLabels,'Volume',out,'figure5_volume_statistics.png');
+statistics_figure(6,P,T,D,J,CumMean(N+1:end,:),CumVar(N+1:end,:),GroupLabels,'Area',out,'figure6_area_statistics.png');
+% Additional diagnostics: consecutive reconstruction changes, noise-free.
+ChangeData=zeros(2*ng,9); ChangeType=cell(2*ng,1);
+for g=1:ng
+    for t=1:2
+        if t==1, ix=1:N; ChangeType{2*g-2+t}='Volume'; else, ix=N+1:L; ChangeType{2*g-2+t}='Area'; end
+        k=2*g-2+t; prev=W(ix,g); next=W(ix,g+1); delta=next-prev;
+        ChangeData(k,:)=[sizes(g),sizes(g+1),norm(delta),100*norm(delta)/norm(prev),mean(abs(delta)),max(abs(delta)),norm(next-W(ix,end)),100*norm(next-W(ix,end))/norm(W(ix,end)),100*norm(CumMean(ix,g)-w0(ix))/norm(w0(ix))];
+    end
+end
+ConsecutiveChanges=[table(ChangeType,'VariableNames',{'WeightType'}),array2table(ChangeData,'VariableNames',{'PreviousM','CurrentM','AbsoluteL2Change','RelativeL2ChangePercent','MeanAbsoluteChange','MaxAbsoluteChange','L2DistanceToM50','RelativeDistanceToM50Percent','CumulativeMeanDeviationFromUniformPercent'})];
+writetable(ConsecutiveChanges,fullfile(out,'noise_free_consecutive_changes.csv')); disp(ConsecutiveChanges);
+% Separate vertex tables and identify the most variable vertex per group.
+writetable(CumulativeStats(strcmp(CumulativeStats.WeightType,'Volume'),:),fullfile(out,'noise_free_volume_statistics.csv'));
+writetable(CumulativeStats(strcmp(CumulativeStats.WeightType,'Area'),:),fullfile(out,'noise_free_area_statistics.csv'));
+PeakVertex=zeros(2*ng,1); PeakVariance=PeakVertex;
+for g=1:ng
+    for t=1:2
+        if t==1, ix=1:N; else, ix=N+1:L; end
+        k=2*g-2+t; [PeakVariance(k),j]=max(CumVar(ix,g)); PeakVertex(k)=ids(ix(j));
+    end
+end
+PeakStatistics=[CumulativeSummary(:,{'TrainingSizes','WeightType'}),table(PeakVertex,PeakVariance)];
+writetable(PeakStatistics,fullfile(out,'noise_free_peak_variance.csv'));
+save(fullfile(out,'results.mat'),'P','T','E','B','D','J','CellComplexInfo','U','F','Tr','coeff','ex','train','test','sizes','noise','repeats','weights','MAE','REL','RMS','residual','nullity','flags','forwardRank','forwardResidual','individual','Summary','TestCases','WeightErrors','WeightComparison','UniformWeights','MSEV','MSEA','RV','RA','RelativeWeightErrors','individualRel','individualRMSE','TestAll','TestCasesRelative','VarByRepeat','VarM','VarRelative','VarianceTable','AllWeights','w0','CumMean','CumVar','CumSD','CumNormalizedVar','CumulativeStats','CumulativeSummary','GroupLabels','ends','ConsecutiveChanges','PeakStatistics'); fprintf('Results saved in %s\n',out);
 end
 function A=expandA(w,J,N)
 A=zeros(N,size(w,2)); A(J,:)=w;
 end
 function cubeaxes
-axis equal; axis([0 1 0 1 0 1]); view(35,25); grid on; set(gca,'FontSize',9); xlabel('x'); ylabel('y'); zlabel('z');
+axis equal; axis([0 1 0 1 0 1]); view(35,25); grid on; set(gca,'FontSize',8,'XTick',[0 .5 1],'YTick',[0 .5 1],'ZTick',[0 .5 1]); xlabel('x'); ylabel('y'); zlabel('z');
 end
 function M=equilibrium(u,f,t,K,dofs,J,free,N)
 M=sparse(3*N,N+numel(J));
@@ -211,4 +315,50 @@ Value=[N; nE; nF; nT; N-nBV; nE-nBE; nF-nBF; nBV; nBE; nBF; ...
     sum(faceArea(~isDface)); 3*N; numel(free); 3*N-numel(free); ...
     N; numel(J); N+numel(J)];
 Info=table(Quantity,Value);
+end
+
+function tc=contrast(v,data)
+lo=min(data(:)); hi=max(data(:));
+if v>lo+0.55*(hi-lo), tc='k'; else, tc='w'; end
+end
+
+function heatmap_values(noise,sizes,data,ttl,ispercent)
+imagesc(noise,sizes,data); axis xy; colorbar; colormap(parula);
+set(gca,'XTick',noise,'YTick',sizes,'FontSize',11);
+xlabel('Training displacement noise (%)'); ylabel('Training solutions (m)'); title(ttl);
+for i=1:numel(sizes)
+ for j=1:numel(noise)
+  if ispercent, fmt='%.3g'; else, fmt='%.2e'; end
+  text(noise(j),sizes(i),sprintf(fmt,data(i,j)),'HorizontalAlignment','center','FontSize',9,'Color',contrast(data(i,j),data));
+ end
+end
+end
+
+
+function statistics_figure(number,P,T,D,nodes,means,variances,labels,kind,out,filename)
+% Explicit axes positions reserve independent space for headings and colorbars.
+fig=figure(number); clf(fig); set(fig,'Color','w','Position',[20 40 1700 850],'PaperPositionMode','auto');
+annotation(fig,'textbox',[.12 .93 .76 .05],'String',[kind ' weights: cumulative statistics (noise-free)'],'EdgeColor','none','HorizontalAlignment','center','FontSize',16,'FontWeight','bold');
+axes('Parent',fig,'Position',[.035 .37 .13 .26]);
+tetramesh(T,P,'FaceAlpha',.025,'EdgeAlpha',.22); hold on;
+scatter3(P(D,1),P(D,2),P(D,3),14,'r','filled'); cubeaxes;
+annotation(fig,'textbox',[.015 .67 .17 .045],'String','Cell complex','EdgeColor','none','HorizontalAlignment','center','FontSize',11,'FontWeight','bold');
+annotation(fig,'textbox',[.01 .25 .18 .06],'String','Red: Dirichlet vertices','EdgeColor','none','HorizontalAlignment','center','FontSize',9);
+for row=1:2
+    if row==1, data=means; heading='Mean'; else, data=variances; heading='Population variance'; end
+    mx=max(data(:)); if mx<=0, mx=eps; end
+    y=.56-(row-1)*.44;
+    for g=1:numel(labels)
+        x=.21+(g-1)*.177;
+        ax=axes('Parent',fig,'Position',[x y .135 .25]);
+        scatter3(P(nodes,1),P(nodes,2),P(nodes,3),26,data(:,g),'filled'); cubeaxes; caxis([0 mx]);
+        annotation(fig,'textbox',[x-.012 y+.265 .159 .065],'String',{heading,['m = ' strrep(labels{g},' ',', ')]},'EdgeColor','none','HorizontalAlignment','center','FontSize',10,'FontWeight','bold');
+        if g==numel(labels)
+            pos=get(ax,'Position'); cb=colorbar; set(ax,'Position',pos);
+            set(cb,'Position',[.925 y .012 .25],'FontSize',9);
+        end
+    end
+end
+colormap(fig,parula); drawnow;
+print(fig,fullfile(out,filename),'-dpng','-r200');
 end
