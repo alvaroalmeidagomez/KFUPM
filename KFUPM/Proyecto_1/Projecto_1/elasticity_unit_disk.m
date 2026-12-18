@@ -805,22 +805,36 @@ function plot_deformation_and_norm(geometry, proposed, radial, scale, R)
 end
 
 function plot_inverse_solution(g, proposed, radial)
-% Show volume weights at all vertices, including boundary vertices.
+% Show recovered volume weights and pointwise absolute/relative errors.
     figure(3); clf;
     set(gcf,'Name','Joint inverse problem - two loads, 0 percent noise','Color','w', ...
         'NumberTitle','off','Units','normalized','OuterPosition',[0 0 1 1]);
     cases={proposed,radial};
-    vl=shared_limits([0;proposed.V_recovered;radial.V_recovered]);
-    ev=shared_limits([0;abs(proposed.errorV);abs(radial.errorV)]);
+    rel=cell(2,1);
     for j=1:2
         R=cases{j};
-        subplot(2,2,2*j-1);
+        rel{j}=NaN(size(R.V));
+        valid=abs(R.V)>0;
+        rel{j}(valid)=abs(R.errorV(valid))./abs(R.V(valid));
+    end
+    vl=shared_limits([0;proposed.V_recovered;radial.V_recovered]);
+    ev=shared_limits([0;abs(proposed.errorV);abs(radial.errorV)]);
+    rv=shared_limits([0;rel{1};rel{2}]);
+    for j=1:2
+        R=cases{j};
+        subplot(2,3,3*j-2);
         paint_inverse_weights(g,R.V_recovered,vl,'V');
         title([R.name ': recovered V']);
-        subplot(2,2,2*j);
-        paint_inverse_weights(g,abs(R.errorV),ev,'|V error|');
-        title([R.name ': absolute V error']);
+        subplot(2,3,3*j-1);
+        paint_inverse_weights(g,abs(R.errorV),ev,'Absolute error');
+        title({[R.name ': absolute V error'], ...
+            sprintf('Global L2 error = %.3e',R.absoluteErrorV)});
+        subplot(2,3,3*j);
+        paint_inverse_weights(g,rel{j},rv,'Relative error (ratio)');
+        title({[R.name ': relative V error'], ...
+            sprintf('Global relative L2 error = %.3e',R.relativeErrorV)});
     end
+    set(findall(gcf,'Type','axes'),'FontSize',10);
 end
 
 function paint_inverse_weights(g,V,vLimits,vLabel)

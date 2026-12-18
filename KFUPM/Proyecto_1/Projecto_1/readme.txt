@@ -44,3 +44,13 @@ New-force prediction uses the original weights of each model as reference.
 Cross-model new-force difference uses the geometric displacement as reference.
 New versus original force differences use the original-force displacement.
 The runner exports seven CSV tables and results.mat in the current folder.
+
+FIGURE 3
+----------------------------------------------------------------
+For zero noise, the two rows show the geometric and radial models.
+The three columns show recovered volume weights, pointwise absolute
+errors abs(V_recovered - V), and pointwise relative errors
+abs(V_recovered - V)./abs(V), as dimensionless ratios. Zero reference
+weights give NaN. Each column uses common color limits for both models.
+Error panel titles report the corresponding global Euclidean errors
+(norm of the difference, or that norm divided by norm(V)).

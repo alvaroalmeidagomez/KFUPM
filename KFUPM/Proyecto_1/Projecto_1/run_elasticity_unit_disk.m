@@ -62,7 +62,8 @@ opts = struct();
 % Show the actual deformation without artificial scaling.
 opts.deformationScale = 1;
 
-% Display the numerical results; both forward loads share Figure 2.
+% Display numerical results; both forward loads share Figure 2.
+% Figure 3 shows recovered V and absolute and relative errors.
 opts.plot = true;
 
 % The two recovery loads are fixed in elasticity_unit_disk.m.
