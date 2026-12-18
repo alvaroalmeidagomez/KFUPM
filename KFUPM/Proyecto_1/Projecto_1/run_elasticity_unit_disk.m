@@ -63,7 +63,8 @@ opts = struct();
 opts.deformationScale = 1;
 
 % Display numerical results; both forward loads share Figure 2.
-% Figure 3 shows recovered V and absolute and relative errors.
+% Figure 3 shows recovered V and absolute and relative errors (percent).
+% All relative errors in exported tables are expressed in percent.
 opts.plot = true;
 
 % The two recovery loads are fixed in elasticity_unit_disk.m.
