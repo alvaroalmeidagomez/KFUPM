@@ -1,0 +1,28 @@
+Quantity,Value
+Total vertices,512
+Total edges,2863
+Total triangular faces,4410
+Total tetrahedra,2058
+Interior vertices,216
+Boundary vertices,296
+Boundary faces,588
+Boundary vertices (%),57.8125
+Dirichlet vertices,64
+Neumann vertices,232
+Dirichlet faces,98
+Neumann faces,490
+Euler characteristic (complex),1
+Euler characteristic (boundary),2
+Domain volume,1.00000000000002
+Total boundary area,6.00000000000004
+Dirichlet boundary area,1
+Neumann boundary area,5.00000000000001
+Total displacement DOFs,1536
+Free displacement DOFs,1344
+Constrained displacement DOFs,192
+Unknown domain weights,512
+Unknown boundary weights,232
+Total unknown weights,744
+Requested total vertices,500
+Grid vertices per side,8
+Grid spacing,0.142857142857143
