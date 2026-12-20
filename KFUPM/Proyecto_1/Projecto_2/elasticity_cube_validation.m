@@ -1,29 +1,42 @@
-function elasticity_square_validation(mode)
+function elasticity_cube_validation(mode)
 % Optional mode: replot existing results without repeating calculations.
 if nargin>0
     if ~strcmpi(mode,'replot'), error('Unknown execution mode.'); end
-    out=fullfile(pwd,'square_validation_results_statistics_m50_m100');
+    out=fullfile(pwd,'cube_validation_results_statistics_grid_m30_m50');
     R=load(fullfile(out,'results.mat'));
-    assert(isequal(R.sizes,[50,100]),'Saved results use different training sizes. Run experiments again.');
-    plot_results(R.P,R.T,R.D,R.J,R.weights(:,:,1,1),R.sizes,R.noise,mean(R.MAE,3),mean(R.REL,3),mean(R.MSEV,3),mean(R.MSEA,3),R.CumMean,R.CumVar,R.GroupLabels,out);
+    assert(isequal(R.sizes,[30,50]),'Saved results use different training sizes. Run experiments again.');
+    plot_results(R.P,R.T,R.D,R.J,R.weights(:,:,1,1),R.sizes,R.noise,mean(R.MAE,3),mean(R.REL,3),mean(R.MSEV,3),mean(R.MSEA,3),mean(R.MAPEV,3),mean(R.MAPEA,3),R.CumMean,R.CumVar,R.GroupLabels,out);
     return;
 end
 % MATLAB R2017b. Requires Optimization Toolbox.
 clc; close all; rng(42);
 assert(exist('quadprog','file')~=0,'Optimization Toolbox (quadprog) is required.');
-N=input('Total number of vertices [300]: '); if isempty(N), N=300; end
-assert(isnumeric(N)&&isreal(N)&&isscalar(N)&&isfinite(N)&&N==floor(N)&&N>=40,'Enter an integer >= 40.');
-nb=max(4,round(.2*N)); [x,y]=ndgrid([0 1]); P=[x(:),y(:)];
-for j=1:nb-4
- p=.05+.9*rand(1,2); face=mod(j-1,4); p(floor(face/2)+1)=mod(face,2); P=[P;p];
+Nrequested=input('Total number of vertices [343]: '); if isempty(Nrequested), Nrequested=343; end
+assert(isnumeric(Nrequested)&&isreal(Nrequested)&&isscalar(Nrequested)&&isfinite(Nrequested)&&Nrequested==floor(Nrequested)&&Nrequested>=64,'Enter an integer >= 64.');
+n=round(Nrequested^(1/3)); N=n^3; h=1/(n-1);
+fprintf('Requested N=%d; regular grid %d x %d x %d uses N=%d, h=%.6g\n',Nrequested,n,n,n,N,h);
+[x,y,z]=ndgrid(linspace(0,1,n)); P=[x(:),y(:),z(:)];
+[i,j,k]=ndgrid(1:n-1,1:n-1,1:n-1); a=i(:)+(j(:)-1)*n+(k(:)-1)*n^2;
+steps=[1,n,n^2]; pp=perms(steps); T=zeros(6*numel(a),4);
+for q=1:6
+    ix=(q-1)*numel(a)+(1:numel(a));
+    T(ix,:)=[a,a+pp(q,1),a+pp(q,1)+pp(q,2),a+sum(steps)];
 end
-P=[P;.02+.96*rand(N-nb,2)]; DT=delaunayTriangulation(P); T=DT.ConnectivityList; E=edges(DT); B=freeBoundary(DT);
-D=find(P(:,2)==0); boundary=unique(B(:)); J=setdiff(boundary,D); nA=numel(J); L=N+nA;
-free=setdiff((1:2*N)',reshape(bsxfun(@plus,2*D'-1,(0:1)'),[],1));
+% Orient all tetrahedra consistently before extracting boundary faces.
+a1=P(T(:,2),:)-P(T(:,1),:); a2=P(T(:,3),:)-P(T(:,1),:); a3=P(T(:,4),:)-P(T(:,1),:);
+signed6V=sum(cross(a1,a2,2).*a3,2);
+assert(all(abs(signed6V)>0),'Degenerate tetrahedron.');
+flip=signed6V<0; T(flip,[2 3])=T(flip,[3 2]);
+DT=triangulation(T,P); E=edges(DT); B=freeBoundary(DT);
+assert(size(T,1)==6*(n-1)^3 && size(B,1)==12*(n-1)^2,'Invalid structured mesh.');
+D=find(P(:,3)==0); boundary=unique(B(:)); J=setdiff(boundary,D); nA=numel(J); L=N+nA;
+free=setdiff((1:3*N)',reshape(bsxfun(@plus,3*D'-2,(0:2)'),[],1));
+assert(numel(D)==n^2 && numel(boundary)==N-(n-2)^3 && nA==numel(boundary)-n^2,'Incorrect boundary topology.');
 %% Cell complex information
-out=fullfile(pwd,'square_validation_results_statistics_m50_m100'); if ~exist(out,'dir'), mkdir(out); end
+out=fullfile(pwd,'cube_validation_results_statistics_grid_m30_m50'); if ~exist(out,'dir'), mkdir(out); end
 logfile=fullfile(out,'graphics_errors.txt'); if exist(logfile,'file'), delete(logfile); end
 CellComplexInfo=cell_complex_information(P,T,E,B,D,J,free);
+CellComplexInfo=[CellComplexInfo; table({'Requested total vertices';'Grid vertices per side';'Grid spacing'},[Nrequested;n;h],'VariableNames',{'Quantity','Value'})];
 fprintf('\n============================================================\n');
 fprintf('CELL COMPLEX INFORMATION\n');
 fprintf('============================================================\n');
@@ -33,56 +46,70 @@ end
 fprintf('============================================================\n\n');
 writetable(CellComplexInfo,fullfile(out,'cell_complex_information.csv'));
 
-% Edge-length fractions define a fixed effective normal at each Neumann node.
-% At edges/corners traction is an edge-length-weighted average, not a unit normal.
-normal=zeros(N,2); area=zeros(N,1);
+% Area-weighted effective outward normals on the five Neumann faces.
+normal=zeros(N,3); area=zeros(N,1);
 for k=1:size(B,1)
- ids=B(k,:); X=P(ids,:); if all(X(:,2)==0), continue; end
- v=X(2,:)-X(1,:); a=[v(2),-v(1)]; c=mean(X,1); if dot(a,c-.5)<0, a=-a; end
- ids=setdiff(ids,D); if isempty(ids), error('Neumann edge has no free vertex.'); end
+ ids=B(k,:); X=P(ids,:); if all(X(:,3)==0), continue; end
+ a=cross(X(2,:)-X(1,:),X(3,:)-X(1,:))/2;
+ if dot(a,mean(X,1)-.5)<0, a=-a; end
+ ids=setdiff(ids,D); assert(~isempty(ids),'Neumann face has no free vertex.');
  normal(ids,:)=normal(ids,:)+repmat(a/numel(ids),numel(ids),1); area(ids)=area(ids)+norm(a)/numel(ids);
 end
-assert(all(area(J)>0),'Neumann vertex has zero associated boundary length.');
+assert(all(area(J)>0) && abs(sum(area)-5)<1e-10,'Incorrect Neumann area.');
+v1=P(T(:,2),:)-P(T(:,1),:); v2=P(T(:,3),:)-P(T(:,1),:); v3=P(T(:,4),:)-P(T(:,1),:);
+tetVolume=abs(sum(cross(v1,v2,2).*v3,2))/6;
+geoV=accumarray(T(:),repmat(tetVolume/4,4,1),[N,1]);
+assert(all(tetVolume>0) && all(geoV>0) && abs(sum(geoV)-1)<1e-10,'Incorrect geometric volume.');
+geoW=[geoV;area(J)];
+GridReference=table((1:N)',P(:,1),P(:,2),P(:,3),ismember((1:N)',D),ismember((1:N)',J),geoV,area,'VariableNames',{'VertexID','X','Y','Z','Dirichlet','Neumann','GeometricDomainVolume','GeometricNeumannArea'});
+writetable(GridReference,fullfile(out,'grid_geometric_reference.csv'));
 normal(J,:)=bsxfun(@rdivide,normal(J,:),area(J));
-% Engineering strain: [exx eyy 2exy] (plane strain).
-C=blkdiag(ones(2)+2*eye(2),1); G=cell(N,1); K=cell(N,1); dofs=cell(N,1);
+% 3D engineering strain: exx, eyy, ezz, 2exy, 2exz, 2eyz.
+C=blkdiag(ones(3)+2*eye(3),eye(3)); G=cell(N,1); K=cell(N,1); dofs=cell(N,1);
 Adj=sparse([E(:,1);E(:,2)],[E(:,2);E(:,1)],ones(2*size(E,1),1),N,N);
 for j=1:N
- ids=find(Adj(j,:)); ids=ids(:); X=bsxfun(@minus,P(ids,:),P(j,:)); Q=pinv(X); assert(rank(X)==2,'Rank-deficient local gradient.');
- Q=[-sum(Q,2),Q]; ids=[j;ids]; d=reshape(bsxfun(@plus,2*ids'-1,(0:1)'),[],1); dofs{j}=d;
- H=zeros(3,numel(d)); H(1,1:2:end)=Q(1,:); H(2,2:2:end)=Q(2,:);
- H(3,1:2:end)=Q(2,:); H(3,2:2:end)=Q(1,:);
+ ids=find(Adj(j,:)); ids=ids(:); X=bsxfun(@minus,P(ids,:),P(j,:)); Q=pinv(X); assert(rank(X)==3,'Rank-deficient local gradient.');
+ Q=[-sum(Q,2),Q]; ids=[j;ids]; d=reshape(bsxfun(@plus,3*ids'-2,(0:2)'),[],1); dofs{j}=d;
+ H=zeros(6,numel(d));
+ for q=1:3, H(q,q:3:end)=Q(q,:); end
+ pairs=[1 2;1 3;2 3];
+ for q=1:3, a=pairs(q,1); b=pairs(q,2); H(3+q,a:3:end)=Q(b,:); H(3+q,b:3:end)=Q(a,:); end
  G{j}=H; K{j}=H'*C*H;
 end
-% 120 independently sampled random combinations of smooth polynomial modes.
-% All modes vanish on y=0; derivatives are evaluated analytically.
-[a,b]=ndgrid(0:3,1:4); ex=[a(:),b(:)]; ex=ex(sum(ex,2)<=5,:); nm=size(ex,1);
-U=zeros(2*N,120); F=U; Tr=U; coeff=zeros(nm,2,120);
+% Polynomial fields vanish on z=0; total degree at most five.
+[a,b,c]=ndgrid(0:3,0:3,1:4); ex=[a(:),b(:),c(:)]; ex=ex(sum(ex,2)<=5,:); nm=size(ex,1);
+U=zeros(3*N,120); F=U; Tr=U; coeff=zeros(nm,3,120);
 % Independent log-uniform amplitude factors; no field normalization.
 logAmplitudeRange=[-3,3];
 amplitude=10.^(logAmplitudeRange(1)+diff(logAmplitudeRange)*rand(120,1));
 for s=1:120
- A=amplitude(s)*randn(nm,2); coeff(:,:,s)=A;
+ A=amplitude(s)*randn(nm,3); coeff(:,:,s)=A;
  [u,f,t]=manufactured(P,normal,ex,A);
  U(:,s)=reshape(u',[],1); F(:,s)=reshape(f',[],1); Tr(:,s)=reshape(t',[],1);
 end
-order=randperm(120); train=order(1:100); test=order(101:end); sizes=[50,100]; noise=[0,5,10]; repeats=3;
-role=repmat({'Unused'},120,1); role(test)=repmat({'Test'},20,1); role(train)=repmat({'Training'},100,1);
-peak=sqrt(sum(reshape(U.^2,2,N,120),1));
+order=randperm(120); train=order(1:50); test=order(101:end); sizes=[30,50]; noise=[0,5,10]; repeats=3;
+role=repmat({'Unused'},120,1); role(test)=repmat({'Test'},20,1); role(train)=repmat({'Training'},50,1);
+peak=sqrt(sum(reshape(U.^2,3,N,120),1));
 PolynomialMagnitudes=table((1:120)',role,amplitude,max(abs(reshape(coeff,[],120)),[],1)',max(reshape(peak,N,120),[],1)',sqrt(sum(U.^2,1))','VariableNames',{'SolutionID','Role','AmplitudeFactor','MaxAbsCoefficient','MaxNodalMagnitude','DisplacementL2'});
 disp(PolynomialMagnitudes); writetable(PolynomialMagnitudes,fullfile(out,'polynomial_magnitudes.csv'));
 % Same noise realization across nested subsets and scaled noise levels.
-H=zeros(2,L); H(1,1:N)=1; H(2,N+1:end)=1; target=[1;3]; w0=[ones(N,1)/N;3*ones(nA,1)/nA];
+H=zeros(2,L); H(1,1:N)=1; H(2,N+1:end)=1; target=[1;5]; w0=[ones(N,1)/N;5*ones(nA,1)/nA];
 opts=optimoptions('quadprog','Algorithm','interior-point-convex','Display','off');
 MAE=nan(2,numel(noise),repeats); REL=MAE; RMS=MAE; residual=MAE; nullity=MAE; flags=MAE; forwardRank=MAE; forwardResidual=MAE; invCond=MAE; fwdCond=MAE; fwdRelResidual=MAE; minEig=MAE; weights=nan(L,2,numel(noise),repeats); individual=nan(20,2,numel(noise),repeats); individualRel=individual; individualRMSE=individual;
-NoiseAuditData=[]; ObjectiveData=[];
+NoiseAuditData=[]; ObjectiveData=[]; GeoData=[]; BaselineData=[]; KKTData=[];
+% Independent forward baselines on exactly the same test fields.
+[ReferencePrediction,ReferenceTestCases]=reference_predictions(w0,geoW,K,dofs,J,free,N,F,Tr,U,test);
+writetable(ReferencePrediction,fullfile(out,'reference_prediction.csv'));
+writetable(ReferenceTestCases,fullfile(out,'reference_test_cases.csv'));
+disp(ReferencePrediction);
+assert(all(sqrt(sum(U.^2,1))>0),'Zero manufactured displacement.');
 for r=1:repeats
- Z=randn(2*N,max(sizes)); Z(setdiff(1:2*N,free),:)=0;
+ Z=randn(3*N,max(sizes)); Z(setdiff(1:3*N,free),:)=0;
  for s=1:max(sizes), Z(:,s)=Z(:,s)*norm(U(:,train(s)))/norm(Z(:,s)); end
  % Precompute exact and perturbation equilibrium matrices.
  M0=cell(max(sizes),1); M1=M0;
  for s=1:max(sizes)
-  k=train(s); M0{s}=equilibrium(U(:,k),F(:,k),Tr(:,k),K,dofs,J,free,N); M1{s}=equilibrium(Z(:,s),zeros(2*N,1),zeros(2*N,1),K,dofs,J,free,N);
+  k=train(s); M0{s}=equilibrium(U(:,k),F(:,k),Tr(:,k),K,dofs,J,free,N); M1{s}=equilibrium(Z(:,s),zeros(3*N,1),zeros(3*N,1),K,dofs,J,free,N);
  end
  for p=1:numel(noise)
   if p==1 && r>1
@@ -99,29 +126,39 @@ for r=1:repeats
    assert(all(isfinite(actualPercent)) && max(abs(actualPercent-noise(p)))<1e-9,'Incorrect noise scaling.');
    NoiseAuditData(end+1,:)=[s,noise(p),r,min(actualPercent),mean(actualPercent),max(actualPercent),sqrt(mean(perturbNorm.^2))];
    R=(Q+Q')/(2*s); scale=max(norm(R,'fro'),eps);
-   [w,~,flag]=quadprog(2*R/scale,zeros(L,1),[],[],H,target,zeros(L,1),[],w0,opts);
+   [w,~,flag,~,multipliers]=quadprog(2*R/scale,zeros(L,1),[],[],H,target,zeros(L,1),[],w0,opts);
    flags(idx,p,r)=flag; if flag<=0 || isempty(w), error('Inverse solver failed: m=%d, noise=%g, flag=%d',s,noise(p),flag); end
    assert(all(isfinite(w)) && norm(H*w-target,inf)<1e-6 && min(w)>-1e-7,'Infeasible weights'); weights(:,idx,p,r)=w;
+   % KKT diagnostics for the scaled quadratic objective used by quadprog.
+   grad=2*(R/scale)*w; eqterm=H'*multipliers.eqlin;
+   stationarity=grad+eqterm-multipliers.lower;
+   KKTData(end+1,:)=[s,noise(p),r,norm(stationarity,inf),norm(stationarity,inf)/max([1,norm(grad,inf),norm(eqterm,inf),norm(multipliers.lower,inf)]),norm(w.*multipliers.lower,inf),max(0,-min(multipliers.lower)),norm(H*w-target,inf),max(0,-min(w))];
    residual(idx,p,r)=sqrt(max(0,w'*R*w)); ev=eig(R/scale+H'*H); active=ev>1e-10*max(ev); nullity(idx,p,r)=sum(~active); invCond(idx,p,r)=max(ev)/min(ev(active));
    % Compare objectives in the original (unscaled) residual units.
    recoveredRMS=residual(idx,p,r); uniformRMS=sqrt(max(0,w0'*R*w0));
    ObjectiveData(end+1,:)=[s,noise(p),r,recoveredRMS,uniformRMS,100*recoveredRMS/max(uniformRMS,realmin)];
    if w'*R*w>w0'*R*w0+1e-8*scale, warning('Recovered objective exceeds feasible uniform reference.'); end
-   S=sparse(2*N,2*N); for j=1:N, d=dofs{j}; S(d,d)=S(d,d)+w(j)*K{j}; end
-   v=kron(w(1:N),ones(2,1)); aw=zeros(N,1); aw(J)=w(N+1:end); rhs=bsxfun(@times,v,F(:,test))+bsxfun(@times,kron(aw,ones(2,1)),Tr(:,test));
+   for tt=1:2
+    if tt==1, ix=1:N; else, ix=N+1:L; end
+    delta=w(ix)-geoW(ix);
+    GeoData(end+1,:)=[s,noise(p),r,tt,norm(delta,1)/norm(geoW(ix),1)*100,norm(delta)/norm(geoW(ix))*100,mean(abs(delta)),max(abs(delta))];
+   end
+   S=sparse(3*N,3*N); for j=1:N, d=dofs{j}; S(d,d)=S(d,d)+w(j)*K{j}; end
+   v=kron(w(1:N),ones(3,1)); aw=zeros(N,1); aw(J)=w(N+1:end); rhs=bsxfun(@times,v,F(:,test))+bsxfun(@times,kron(aw,ones(3,1)),Tr(:,test));
    Sf=full(S(free,free)); [Y,DD]=eig((Sf+Sf')/2); dd=diag(DD); keep=dd>max(size(Sf))*eps(max(abs(dd))); forwardRank(idx,p,r)=sum(keep); minEig(idx,p,r)=min(dd);
    assert(min(dd)>=-max(size(Sf))*eps(max(abs(dd))),'Stiffness matrix has a significant negative eigenvalue.');
     assert(any(keep),'No positive stiffness eigenvalues.');
    if sum(keep)<numel(free), warning('Rank-deficient forward stiffness: m=%d, noise=%g, repeat=%d. Minimum-norm solution used.',s,noise(p),r); end
    fwdCond(idx,p,r)=max(dd)/min(dd(keep));
-   pred=zeros(2*N,20); pred(free,:)=Y(:,keep)*bsxfun(@rdivide,Y(:,keep)'*rhs(free,:),dd(keep));
+   pred=zeros(3*N,20); pred(free,:)=Y(:,keep)*bsxfun(@rdivide,Y(:,keep)'*rhs(free,:),dd(keep));
    forwardResidual(idx,p,r)=mean(sqrt(sum((Sf*pred(free,:)-rhs(free,:)).^2,1)));
    fwdRelResidual(idx,p,r)=100*mean(sqrt(sum((Sf*pred(free,:)-rhs(free,:)).^2,1))./max(sqrt(sum(rhs(free,:).^2,1)),realmin));
    assert(all(isfinite(pred(:))),'Nonfinite prediction.');
-   err=pred-U(:,test); point=sqrt(sum(reshape(err.^2,2,N,20),1)); individual(:,idx,p,r)=reshape(mean(point,2),20,1);
+   err=pred-U(:,test); point=sqrt(sum(reshape(err.^2,3,N,20),1)); individual(:,idx,p,r)=reshape(mean(point,2),20,1);
    MAE(idx,p,r)=mean(point(:)); RMS(idx,p,r)=sqrt(mean(point(:).^2));
     individualRel(:,idx,p,r)=100*sqrt(sum(err.^2,1))'./sqrt(sum(U(:,test).^2,1))';
     REL(idx,p,r)=mean(individualRel(:,idx,p,r));
+    BaselineData(end+1,:)=[s,noise(p),r,sum(keep),numel(free)-sum(keep),max(max(abs(pred(setdiff(1:3*N,free),:))))];
     individualRMSE(:,idx,p,r)=reshape(sqrt(mean(point.^2,2)),20,1);
    fprintf('Repeat %d | m=%d | noise=%g%% | MAE=%.4e\n',r,s,noise(p),MAE(idx,p,r));
   end
@@ -134,7 +171,7 @@ Ainfo=zeros(numel(sizes),8);
 for ii=1:numel(sizes)
     mm=sizes(ii); idsTrain=train(1:mm); X=U(:,idsTrain);
     energy=sum(X.^2,1); sorted=sort(energy,'descend');
-    Ainfo(ii,:)=[mm,2*nm,rank(reshape(coeff(:,:,idsTrain),2*nm,mm)),rank(X), ...
+    Ainfo(ii,:)=[mm,3*nm,rank(reshape(coeff(:,:,idsTrain),3*nm,mm)),rank(X), ...
         min(sqrt(energy)),max(sqrt(energy)),sum(sorted(1:ceil(.1*mm)))/sum(energy)*100, ...
         sum(energy)^2/sum(energy.^2)];
 end
@@ -150,29 +187,70 @@ for jj=1:numel(noise)
         Achange(end+1,:)=[noise(jj),rr0,mean(e1),mean(e2),mean(d),median(d),sum(d<0),sum(d>0),sum(d==0)];
     end
 end
-PairedPrediction=array2table(Achange,'VariableNames',{'NoisePercent','Repeat','MeanRelativeM50','MeanRelativeM100','MeanChangePercentagePoints','MedianChangePercentagePoints','ImprovedTests','WorsenedTests','UnchangedTests'});
+PairedPrediction=array2table(Achange,'VariableNames',{'NoisePercent','Repeat','MeanRelativeM30','MeanRelativeM50','MeanChangePercentagePoints','MedianChangePercentagePoints','ImprovedTests','WorsenedTests','UnchangedTests'});
 writetable(PairedPrediction,fullfile(out,'paired_prediction.csv')); disp(PairedPrediction);
 W=weights(:,:,1,1);
 [mgrid,pgrid]=ndgrid(sizes,noise); avg=mean(MAE,3); sd=std(MAE,0,3); rel=mean(REL,3); rm=mean(RMS,3); rr=mean(residual,3); nr=mean(nullity,3); fr=min(forwardRank,[],3); fres=mean(forwardResidual,3);
 Summary=table(mgrid(:),pgrid(:),avg(:),sd(:),rel(:),rm(:),rr(:),nr(:),fr(:),fres(:),'VariableNames',{'TrainingSize','NoisePercent','TestMAE','NoiseRepeatSD','MeanRelativeL2Percent','TestRMSE','TrainingResidualRMS','MeanNumericalNullity','MinForwardRank','ForwardResidualMean'}); 
-TestCases=array2table([test(:),reshape(mean(individual(:,:,1,:),4),20,2)],'VariableNames',{'SolutionID','MAE_m50','MAE_m100'}); disp(TestCases); writetable(TestCases,fullfile(out,'noise_free_test_cases.csv'));
-writetable(array2table([P,W(1:N,:),expandA(W(N+1:end,:),J,N)],'VariableNames',{'X','Y','V50','V100','A50','A100'}),fullfile(out,'noise_free_weights.csv'));
+TestCases=array2table([test(:),reshape(mean(individual(:,:,1,:),4),20,2)],'VariableNames',{'SolutionID','MAE_m30','MAE_m50'}); disp(TestCases); writetable(TestCases,fullfile(out,'noise_free_test_cases.csv'));
+writetable(array2table([P,W(1:N,:),expandA(W(N+1:end,:),J,N)],'VariableNames',{'X','Y','Z','V30','V50','A30','A50'}),fullfile(out,'noise_free_weights.csv'));
 % Compare recovered weights with globally uniform admissible weights.
 % Average squared differences over vertices, then over noise realizations.
 DV=bsxfun(@minus,weights(1:N,:,:,:),1/N);
-DA=bsxfun(@minus,weights(N+1:end,:,:,:),3/nA);
+DA=bsxfun(@minus,weights(N+1:end,:,:,:),5/nA);
 MSEV=reshape(mean(DV.^2,1),2,numel(noise),repeats);
 MSEA=reshape(mean(DA.^2,1),2,numel(noise),repeats);
+MAPEV=reshape(100.*mean(abs(DV),1).*N,2,numel(noise),repeats);
+MAPEA=reshape(100.*mean(abs(DA),1).*(nA/5),2,numel(noise),repeats);
+meanRV=mean(MAPEV,3); meanRA=mean(MAPEA,3);
+sdRV=std(MAPEV,0,3); sdRA=std(MAPEA,0,3);
+RelativeWeightErrors=table(mgrid(:),pgrid(:),meanRV(:),meanRA(:),sdRV(:),sdRA(:), ...
+ 'VariableNames',{'TrainingSize','NoisePercent','DomainMeanRelativePercent','BoundaryMeanRelativePercent','DomainRelativeSD','BoundaryRelativeSD'});
+disp(RelativeWeightErrors); writetable(RelativeWeightErrors,fullfile(out,'uniform_weight_mean_relative.csv'));
+% Independent realization diagnostics for Figure 4 (no duplicated zero noise).
+Arel=[];
+for jj=1:numel(noise)
+    nr0=repeats; if noise(jj)==0, nr0=1; end
+    for ii=1:numel(sizes)
+        for rr0=1:nr0
+            for tt=1:2
+                if tt==1, ix=1:N; expected=MAPEV(ii,jj,rr0);
+                else, ix=N+1:L; expected=MAPEA(ii,jj,rr0); end
+                d=100*abs(weights(ix,ii,jj,rr0)-w0(ix))./w0(ix);
+                assert(abs(mean(d)-expected)<1e-9*max(1,expected),'Relative metric mismatch.');
+                Arel(end+1,:)=[sizes(ii),noise(jj),rr0,tt,mean(d),median(d),std(d,1),max(d),sqrt(mean(d.^2)),100*mean(d>100)];
+            end
+        end
+    end
+end
+RelativeByRepeat=array2table(Arel,'VariableNames',{'TrainingSize','NoisePercent','Repeat','WeightType','MeanRelativePercent','MedianRelativePercent','SpatialSDPercent','MaxRelativePercent','RMSRelativePercent','VerticesAbove100Percent'});
+relativeLabels={'DomainVolume';'NeumannArea'};
+RelativeByRepeat.WeightType=relativeLabels(RelativeByRepeat.WeightType);
+assert(height(RelativeByRepeat)==28 && height(RelativeWeightErrors)==6,'Incorrect relative table dimensions.');
+writetable(RelativeByRepeat,fullfile(out,'uniform_weight_relative_by_repeat.csv'));
+% Paired differences in Figure 4 metrics: negative means closer to uniform.
+Arel=[];
+for jj=1:numel(noise)
+    nr0=repeats; if noise(jj)==0, nr0=1; end
+    for rr0=1:nr0
+        Arel(end+1,:)=[noise(jj),rr0,MAPEV(1,jj,rr0),MAPEV(2,jj,rr0),MAPEV(2,jj,rr0)-MAPEV(1,jj,rr0),MAPEA(1,jj,rr0),MAPEA(2,jj,rr0),MAPEA(2,jj,rr0)-MAPEA(1,jj,rr0)];
+    end
+end
+RelativePaired=array2table(Arel,'VariableNames',{'NoisePercent','Repeat','DomainM30Percent','DomainM50Percent','DomainChangePP','BoundaryM30Percent','BoundaryM50Percent','BoundaryChangePP'});
+assert(height(RelativePaired)==7,'Incorrect paired row count.');
+writetable(RelativePaired,fullfile(out,'uniform_weight_relative_paired.csv'));
+disp(RelativeByRepeat); disp(RelativePaired);
+
 meanV=mean(MSEV,3); meanA=mean(MSEA,3);
 sdV=std(MSEV,0,3); sdA=std(MSEA,0,3);
 WeightErrors=table(mgrid(:),pgrid(:),meanV(:),meanA(:),sdV(:),sdA(:), ...
  'VariableNames',{'TrainingSize','NoisePercent','VolumeMSE','BoundaryMSE','VolumeMSE_SD','BoundaryMSE_SD'});
 disp(WeightErrors); writetable(WeightErrors,fullfile(out,'uniform_weight_mse.csv'));
-UniformWeights=table(P(:,1),P(:,2),ones(N,1)/N,expandA(3*ones(nA,1)/nA,J,N),'VariableNames',{'X','Y','UniformV','UniformA'});
+UniformWeights=table(P(:,1),P(:,2),P(:,3),ones(N,1)/N,expandA(5*ones(nA,1)/nA,J,N),'VariableNames',{'X','Y','Z','UniformV','UniformA'});
 writetable(UniformWeights,fullfile(out,'uniform_weights.csv'));
 % Spatial statistics for each reconstruction, then average over repeats.
 VolumeStatisticsByRepeat=weight_statistics(weights(1:N,:,:,:),sizes,noise,repeats,1/N);
-AreaStatisticsByRepeat=weight_statistics(weights(N+1:end,:,:,:),sizes,noise,repeats,3/nA);
+AreaStatisticsByRepeat=weight_statistics(weights(N+1:end,:,:,:),sizes,noise,repeats,5/nA);
 VolumeStatistics=summarize_weight_statistics(VolumeStatisticsByRepeat,sizes,noise);
 AreaStatistics=summarize_weight_statistics(AreaStatisticsByRepeat,sizes,noise);
 disp(VolumeStatistics); disp(AreaStatistics);
@@ -193,7 +271,7 @@ TestAll=table(reshape(test(si(:)),[],1),reshape(sizes(mi(:)),[],1), ...
 TestAll=TestAll(TestAll.NoisePercent~=0 | TestAll.Repeat==1,:);
 writetable(TestAll,fullfile(out,'all_test_cases.csv'));
 TestCasesRelative=array2table([test(:),reshape(individualRel(:,:,1,1),20,2)], ...
- 'VariableNames',{'SolutionID','REL_m50','REL_m100'});
+ 'VariableNames',{'SolutionID','REL_m30','REL_m50'});
 writetable(TestCasesRelative,fullfile(out,'noise_free_test_cases_relative.csv'));
 % Population variance across the two selected m values, within each repeat.
 % Average these variances over repeats; do not mix noise and m variation.
@@ -202,8 +280,8 @@ VarM=mean(VarByRepeat,3);
 VarRelative=bsxfun(@rdivide,VarM,w0.^2); % dimensionless, not percent
 [vi,ni]=ndgrid(1:L,1:numel(noise)); ids=[(1:N)';J(:)]; kind=[repmat({'Volume'},N,1);repmat({'Area'},nA,1)];
 vertex=ids(vi(:)); xyz=P(vertex,:);
-VarianceTable=table(vertex,kind(vi(:)),xyz(:,1),xyz(:,2),reshape(noise(ni(:)),[],1),VarM(:),VarRelative(:), ...
- 'VariableNames',{'VertexID','WeightType','X','Y','NoisePercent','VarianceAcrossM','NormalizedVarianceAcrossM'});
+VarianceTable=table(vertex,kind(vi(:)),xyz(:,1),xyz(:,2),xyz(:,3),reshape(noise(ni(:)),[],1),VarM(:),VarRelative(:), ...
+ 'VariableNames',{'VertexID','WeightType','X','Y','Z','NoisePercent','VarianceAcrossM','NormalizedVarianceAcrossM'});
 writetable(VarianceTable,fullfile(out,'vertex_variance_across_m.csv'));
 % All recovered weights and their absolute/relative deviations at each vertex.
 [wi,mi,pi,ri]=ndgrid(1:L,1:numel(sizes),1:numel(noise),1:repeats);
@@ -225,10 +303,10 @@ CumNormalizedVar=bsxfun(@rdivide,CumVar,w0.^2);
 [wi,gi]=ndgrid(1:L,1:ng); vertex=ids(wi(:)); xyz=P(vertex,:);
 GroupLabels=arrayfun(@(k) sprintf('%d ',sizes(1:k)),ends,'UniformOutput',false);
 GroupLabels=cellfun(@strtrim,GroupLabels,'UniformOutput',false);
-CumulativeStats=table(vertex,kind(wi(:)),xyz(:,1),xyz(:,2), ...
+CumulativeStats=table(vertex,kind(wi(:)),xyz(:,1),xyz(:,2),xyz(:,3), ...
     reshape(GroupLabels(gi(:)),[],1),reshape(ends(gi(:)),[],1), ...
     reshape(sizes(ends(gi(:))),[],1),CumMean(:),CumVar(:),CumSD(:),CumNormalizedVar(:), ...
-    'VariableNames',{'VertexID','WeightType','X','Y','TrainingSizes','NumReconstructions','MaxTrainingSize','MeanWeight','PopulationVariance','StandardDeviation','NormalizedVariance'});
+    'VariableNames',{'VertexID','WeightType','X','Y','Z','TrainingSizes','NumReconstructions','MaxTrainingSize','MeanWeight','PopulationVariance','StandardDeviation','NormalizedVariance'});
 writetable(CumulativeStats,fullfile(out,'noise_free_cumulative_vertex_statistics.csv'));
 % Spatial summaries of the vertexwise statistics, separately by weight type.
 cs=zeros(2*ng,8); types=cell(2*ng,1); groups=types;
@@ -252,7 +330,7 @@ for g=1:ng
         ChangeData(k,:)=[sizes(g),sizes(g+1),norm(delta),100*norm(delta)/norm(prev),mean(abs(delta)),max(abs(delta)),norm(next-W(ix,end)),100*norm(next-W(ix,end))/norm(W(ix,end)),100*norm(CumMean(ix,g)-w0(ix))/norm(w0(ix))];
     end
 end
-ConsecutiveChanges=[table(ChangeType,'VariableNames',{'WeightType'}),array2table(ChangeData,'VariableNames',{'PreviousM','CurrentM','AbsoluteL2Change','RelativeL2ChangePercent','MeanAbsoluteChange','MaxAbsoluteChange','L2DistanceToM100','RelativeDistanceToM100Percent','CumulativeMeanDeviationFromUniformPercent'})];
+ConsecutiveChanges=[table(ChangeType,'VariableNames',{'WeightType'}),array2table(ChangeData,'VariableNames',{'PreviousM','CurrentM','AbsoluteL2Change','RelativeL2ChangePercent','MeanAbsoluteChange','MaxAbsoluteChange','L2DistanceToM50','RelativeDistanceToM50Percent','CumulativeMeanDeviationFromUniformPercent'})];
 writetable(ConsecutiveChanges,fullfile(out,'noise_free_consecutive_changes.csv')); disp(ConsecutiveChanges);
 % Separate vertex tables and identify the most variable vertex per group.
 writetable(CumulativeStats(strcmp(CumulativeStats.WeightType,'Volume'),:),fullfile(out,'noise_free_volume_statistics.csv'));
@@ -290,46 +368,72 @@ for j=1:numel(noise)
     end
 end
 UniformDeviation=array2table(A,'VariableNames',{'TrainingSize','NoisePercent','Repeat','WeightType','RelativeL1Percent','RelativeL2Percent','MeanAbsoluteDeviation','NearZeroWeights'});
-labels={'DomainArea';'NeumannLength'}; UniformDeviation.WeightType=labels(UniformDeviation.WeightType);
+labels={'DomainVolume';'NeumannArea'}; UniformDeviation.WeightType=labels(UniformDeviation.WeightType);
 writetable(NoiseAudit,fullfile(out,'noise_audit.csv'));
 writetable(ObjectiveComparison,fullfile(out,'objective_comparison.csv'));
 writetable(UniformDeviation,fullfile(out,'uniform_relative_deviation.csv'));
 assert(height(NoiseAudit)==14 && height(ObjectiveComparison)==14 && height(UniformDeviation)==28,'Unexpected audit row count.');
 disp(NoiseAudit); disp(ObjectiveComparison); disp(UniformDeviation);
-save(fullfile(out,'results.mat'),'NoiseAudit','ObjectiveComparison','UniformDeviation','TrainingInformation','PairedPrediction','SolverDiagnostics','PredictionDistribution','NoiseSensitivity','TrainingSizeSensitivity','DiagnosticSummary','invCond','fwdCond','fwdRelResidual','minEig','P','T','E','B','D','J','CellComplexInfo','U','F','Tr','coeff','amplitude','logAmplitudeRange','PolynomialMagnitudes','ex','train','test','sizes','noise','repeats','weights','MAE','REL','RMS','residual','nullity','flags','forwardRank','forwardResidual','individual','Summary','TestCases','WeightErrors','UniformWeights','MSEV','MSEA','VolumeStatistics','AreaStatistics','VolumeStatisticsByRepeat','AreaStatisticsByRepeat','individualRel','individualRMSE','TestAll','TestCasesRelative','VarByRepeat','VarM','VarRelative','VarianceTable','AllWeights','w0','CumMean','CumVar','CumSD','CumNormalizedVar','CumulativeStats','CumulativeSummary','GroupLabels','ends','ConsecutiveChanges','PeakStatistics'); fprintf('Results saved in %s\n',out);
-plot_results(P,T,D,J,W,sizes,noise,mean(MAE,3),mean(REL,3),meanV,meanA,CumMean,CumVar,GroupLabels,out);
+GeometricDeviation=array2table(GeoData,'VariableNames',{'TrainingSize','NoisePercent','Repeat','WeightType','RelativeL1Percent','RelativeL2Percent','MeanAbsoluteDeviation','MaxAbsoluteDeviation'});
+GeometricDeviation.WeightType=labels(GeometricDeviation.WeightType);
+ForwardAudit=array2table(BaselineData,'VariableNames',{'TrainingSize','NoisePercent','Repeat','ForwardRank','ForwardNullity','MaxDirichletViolation'});
+assert(height(GeometricDeviation)==28 && height(ForwardAudit)==14,'Unexpected new audit row count.');
+assert(all(ForwardAudit.MaxDirichletViolation==0),'Dirichlet violation.');
+writetable(GeometricDeviation,fullfile(out,'geometric_weight_deviation.csv'));
+writetable(ForwardAudit,fullfile(out,'forward_constraint_audit.csv'));
+disp(GeometricDeviation); disp(ForwardAudit);
+% Compare predictions with fixed reference models, using paired test fields.
+KKTDiagnostics=array2table(KKTData,'VariableNames',{'TrainingSize','NoisePercent','Repeat','StationarityInf','ScaledStationarityInf','ComplementarityInf','DualViolation','EqualityViolation','LowerBoundViolation'});
+assert(height(KKTDiagnostics)==14,'Incorrect KKT row count.');
+writetable(KKTDiagnostics,fullfile(out,'inverse_kkt_diagnostics.csv'));
+A=[];
+for j=1:numel(noise)
+    nr0=repeats; if noise(j)==0, nr0=1; end
+    for i=1:numel(sizes)
+        for r=1:nr0
+            e=individualRel(:,i,j,r);
+            for b=1:2
+                ref=ReferenceTestCases.RelativeL2Percent(ReferenceTestCases.ReferenceID==b);
+                delta=e-ref;
+                A(end+1,:)=[sizes(i),noise(j),r,b,mean(e),mean(ref),mean(delta),median(delta),sum(delta<0),sum(delta>0),sum(delta==0)];
+            end
+        end
+    end
+end
+ReferenceComparison=array2table(A,'VariableNames',{'TrainingSize','NoisePercent','Repeat','ReferenceID','RecoveredMeanRelativePercent','ReferenceMeanRelativePercent','MeanChangePP','MedianChangePP','ImprovedTests','WorsenedTests','UnchangedTests'});
+assert(height(ReferenceComparison)==28 && height(ReferenceTestCases)==40,'Incorrect reference comparison size.');
+writetable(ReferenceComparison,fullfile(out,'reference_prediction_comparison.csv'));
+disp(KKTDiagnostics); disp(ReferenceComparison);
+save(fullfile(out,'results.mat'),'ReferencePrediction','ReferenceTestCases','ReferenceComparison','KKTDiagnostics','GridReference','GeometricDeviation','ForwardAudit','geoW','Nrequested','NoiseAudit','ObjectiveComparison','UniformDeviation','TrainingInformation','PairedPrediction','SolverDiagnostics','PredictionDistribution','NoiseSensitivity','TrainingSizeSensitivity','DiagnosticSummary','invCond','fwdCond','fwdRelResidual','minEig','n','h','N','P','T','E','B','D','J','CellComplexInfo','U','F','Tr','coeff','amplitude','logAmplitudeRange','PolynomialMagnitudes','ex','train','test','sizes','noise','repeats','weights','MAE','REL','RMS','residual','nullity','flags','forwardRank','forwardResidual','individual','Summary','TestCases','WeightErrors','UniformWeights','MSEV','MSEA','MAPEV','MAPEA','RelativeWeightErrors','RelativeByRepeat','RelativePaired','VolumeStatistics','AreaStatistics','VolumeStatisticsByRepeat','AreaStatisticsByRepeat','individualRel','individualRMSE','TestAll','TestCasesRelative','VarByRepeat','VarM','VarRelative','VarianceTable','AllWeights','w0','CumMean','CumVar','CumSD','CumNormalizedVar','CumulativeStats','CumulativeSummary','GroupLabels','ends','ConsecutiveChanges','PeakStatistics'); fprintf('Results saved in %s\n',out);
+plot_results(P,T,D,J,W,sizes,noise,mean(MAE,3),mean(REL,3),meanV,meanA,meanRV,meanRA,CumMean,CumVar,GroupLabels,out);
 end
 function A=expandA(w,J,N)
 A=zeros(N,size(w,2)); A(J,:)=w;
 end
-function squareaxes
-axis equal; axis([-.035 1.035 -.035 1.035]); view(2); box on; set(gca,'FontSize',11,'FontName','Helvetica','LineWidth',1,'XTick',[0 .5 1],'YTick',[0 .5 1]); xlabel('x','FontSize',13); ylabel('y','FontSize',13);
-end
 function M=equilibrium(u,f,t,K,dofs,J,free,N)
-M=sparse(2*N,N+numel(J));
-for j=1:N, d=dofs{j}; M(d,j)=K{j}*u(d); q=2*j-1:2*j; M(q,j)=M(q,j)-f(q); end
-for j=1:numel(J), q=2*J(j)-1:2*J(j); M(q,N+j)=-t(q); end
+M=sparse(3*N,N+numel(J));
+for j=1:N, d=dofs{j}; M(d,j)=K{j}*u(d); q=3*j-2:3*j; M(q,j)=M(q,j)-f(q); end
+for j=1:numel(J), q=3*J(j)-2:3*J(j); M(q,N+j)=-t(q); end
 M=M(free,:);
 end
 function [u,f,t]=manufactured(P,n,ex,A)
-u=monomial(P,ex,[0 0])*A; N=size(P,1); g=zeros(N,2,2); f=zeros(N,2);
-for j=1:2
- d=zeros(1,2); d(j)=1; g(:,:,j)=monomial(P,ex,d)*A; f=f-monomial(P,ex,2*d)*A;
+u=monomial(P,ex,[0 0 0])*A; N=size(P,1); g=zeros(N,3,3); f=zeros(N,3);
+for j=1:3
+ d=zeros(1,3); d(j)=1; g(:,:,j)=monomial(P,ex,d)*A; f=f-monomial(P,ex,2*d)*A;
 end
-% f=-mu*Laplacian(u)-(lambda+mu)*grad(div(u)); lambda=mu=1.
-for i=1:2
- for j=1:2
-  d=zeros(1,2); d(i)=d(i)+1; d(j)=d(j)+1; f(:,i)=f(:,i)-2*monomial(P,ex,d)*A(:,j);
+for i=1:3
+ for j=1:3
+  d=zeros(1,3); d(i)=d(i)+1; d(j)=d(j)+1; f(:,i)=f(:,i)-2*monomial(P,ex,d)*A(:,j);
  end
 end
-tr=g(:,1,1)+g(:,2,2); t=zeros(N,2);
-for i=1:2
- for j=1:2, t(:,i)=t(:,i)+(g(:,i,j)+g(:,j,i)+(i==j)*tr).*n(:,j); end
+tr=g(:,1,1)+g(:,2,2)+g(:,3,3); t=zeros(N,3);
+for i=1:3
+ for j=1:3, t(:,i)=t(:,i)+(g(:,i,j)+g(:,j,i)+(i==j)*tr).*n(:,j); end
 end
 end
 function M=monomial(P,ex,d)
 M=ones(size(P,1),size(ex,1));
-for k=1:2
+for k=1:3
  a=ex(:,k); factor=ones(size(a)); for j=0:d(k)-1, factor=factor.*(a-j); end
  M=M.*bsxfun(@times,bsxfun(@power,P(:,k),max(a-d(k),0)'),factor');
 end
@@ -337,19 +441,22 @@ end
 
 
 function Info=cell_complex_information(P,T,E,B,D,J,free)
- N=size(P,1); BV=unique(B(:)); nE=size(E,1); nT=size(T,1); nBE=size(B,1); nBV=numel(BV);
- isD=all(ismember(B,D),2);
- a=P(T(:,2),:)-P(T(:,1),:); b=P(T(:,3),:)-P(T(:,1),:);
- ar=abs(a(:,1).*b(:,2)-a(:,2).*b(:,1))/2;
- len=sqrt(sum((P(B(:,2),:)-P(B(:,1),:)).^2,2));
- Quantity={'Total vertices';'Total edges';'Total triangles';'Interior vertices';'Interior edges';'Boundary vertices';'Boundary edges';'Boundary vertices (%)';'Dirichlet vertices';'Neumann vertices';'Dirichlet boundary edges';'Neumann boundary edges';'Euler characteristic (complex)';'Euler characteristic (boundary)';'Domain area';'Total boundary length';'Dirichlet boundary length';'Neumann boundary length';'Total displacement DOFs';'Free displacement DOFs';'Constrained displacement DOFs';'Unknown domain weights';'Unknown boundary weights';'Total unknown weights'};
- Value=[N;nE;nT;N-nBV;nE-nBE;nBV;nBE;100*nBV/N;numel(D);numel(J);sum(isD);sum(~isD);N-nE+nT;nBV-nBE;sum(ar);sum(len);sum(len(isD));sum(len(~isD));2*N;numel(free);2*N-numel(free);N;numel(J);N+numel(J)];
- Info=table(Quantity,Value);
+N=size(P,1); BV=unique(B(:)); isD=all(ismember(B,D),2);
+faces=unique(sort([T(:,[1 2 3]);T(:,[1 2 4]);T(:,[1 3 4]);T(:,[2 3 4])],2),'rows');
+BE=unique(sort([B(:,[1 2]);B(:,[1 3]);B(:,[2 3])],2),'rows');
+v=P(T(:,2),:)-P(T(:,1),:); w=P(T(:,3),:)-P(T(:,1),:); z=P(T(:,4),:)-P(T(:,1),:);
+vol=abs(sum(cross(v,w,2).*z,2))/6;
+a=cross(P(B(:,2),:)-P(B(:,1),:),P(B(:,3),:)-P(B(:,1),:),2); ar=sqrt(sum(a.^2,2))/2;
+chi=N-size(E,1)+size(faces,1)-size(T,1); chib=numel(BV)-size(BE,1)+size(B,1);
+assert(chi==1 && chib==2 && abs(sum(ar)-6)<1e-10 && abs(sum(ar(isD))-1)<1e-10,'Invalid cube topology or boundary area.');
+Quantity={'Total vertices';'Total edges';'Total triangular faces';'Total tetrahedra';'Interior vertices';'Boundary vertices';'Boundary edges';'Boundary faces';'Boundary vertices (%)';'Dirichlet vertices';'Neumann vertices';'Dirichlet faces';'Neumann faces';'Euler characteristic (complex)';'Euler characteristic (boundary)';'Domain volume';'Total boundary area';'Dirichlet boundary area';'Neumann boundary area';'Total displacement DOFs';'Free displacement DOFs';'Constrained displacement DOFs';'Unknown domain weights';'Unknown boundary weights';'Total unknown weights'};
+Value=[N;size(E,1);size(faces,1);size(T,1);N-numel(BV);numel(BV);size(BE,1);size(B,1);100*numel(BV)/N;numel(D);numel(J);sum(isD);sum(~isD);chi;chib;sum(vol);sum(ar);sum(ar(isD));sum(ar(~isD));3*N;numel(free);3*N-numel(free);N;numel(J);N+numel(J)];
+Info=table(Quantity,Value);
 end
 
-function plot_results(P,T,D,J,W,sizes,noise,mae,rel,mv,ma,cm,cv,labels,out)
+function plot_results(P,T,D,J,W,sizes,noise,mae,rel,mv,ma,rv,ra,cm,cv,labels,out)
 N=size(P,1);
-for k=1:4
+for k=1:5
  try
   fig=figure(k); clf(fig); set(fig,'Visible','on','Color','w','Units','pixels','Position',[80 80 1000 680],'PaperPositionMode','auto');
   colormap(fig,parula(256));
@@ -357,8 +464,8 @@ for k=1:4
    case 1
     ax=axes('Parent',fig,'Position',[.055 .35 .22 .30]); mesh_panel(ax,P,T,D);
     for i=1:2
-     ax=axes('Parent',fig,'Position',[.34+.32*(i-1) .57 .23 .32]); weight_panel(ax,P,1:N,W(1:N,i),max(max(W(1:N,:))),sprintf('Domain area: m = %d',sizes(i)));
-     ax=axes('Parent',fig,'Position',[.34+.32*(i-1) .10 .23 .32]); weight_panel(ax,P,J,W(N+1:end,i),max(max(W(N+1:end,:))),sprintf('Boundary length: m = %d',sizes(i)));
+     ax=axes('Parent',fig,'Position',[.34+.32*(i-1) .57 .23 .32]); weight_panel(ax,P,1:N,W(1:N,i),max(max(W(1:N,:))),sprintf('Domain volume: m = %d',sizes(i)));
+     ax=axes('Parent',fig,'Position',[.34+.32*(i-1) .10 .23 .32]); weight_panel(ax,P,J,W(N+1:end,i),max(max(W(N+1:end,:))),sprintf('Boundary area: m = %d',sizes(i)));
     end
     name='figure1_weights';
    case 2
@@ -366,20 +473,24 @@ for k=1:4
     subplot(2,1,2); heatmap_values(noise,sizes,rel,'Mean relative displacement error (20 tests)',true);
     name='figure2_test_error';
    case 3
-    subplot(2,1,1); heatmap_values(noise,sizes,mv,'Domain area: MSE against uniform weights',false);
-    subplot(2,1,2); heatmap_values(noise,sizes,ma,'Boundary length: MSE against uniform weights',false);
+    subplot(2,1,1); heatmap_values(noise,sizes,mv,'Domain volume: MSE against uniform weights',false);
+    subplot(2,1,2); heatmap_values(noise,sizes,ma,'Boundary area: MSE against uniform weights',false);
     name='figure3_uniform_weight_mse';
    case 4
-    name='figure4_combined_statistics';
+    subplot(2,1,1); heatmap_values(noise,sizes,rv,'Domain volume: mean relative error (%) against uniform weights',true);
+    subplot(2,1,2); heatmap_values(noise,sizes,ra,'Boundary area: mean relative error (%) against uniform weights',true);
+    name='figure4_uniform_weight_mean_relative';
+   case 5
+    name='figure5_combined_statistics';
+    ax=axes('Parent',fig,'Position',[.055 .335 .22 .30]); mesh_panel(ax,P,T,D);
     for row=1:2
      if row==1
-      ix=1:N; nodes=1:N; kind='Domain area'; y=.57;
+      ix=1:N; nodes=1:N; kind='Domain volume'; y=.57;
      else
-      ix=N+1:size(W,1); nodes=J; kind='Neumann length'; y=.10;
+      ix=N+1:size(W,1); nodes=J; kind='Neumann area'; y=.10;
      end
-     ax=axes('Parent',fig,'Position',[.055 y .22 .30]); mesh_panel(ax,P,T,D);
-     ax=axes('Parent',fig,'Position',[.36 y .23 .30]); weight_panel(ax,P,nodes,cm(ix,1),max(cm(ix,1)),{kind,'Mean (m = 50, 100)'});
-     ax=axes('Parent',fig,'Position',[.68 y .23 .30]); weight_panel(ax,P,nodes,cv(ix,1),max(cv(ix,1)),{kind,'Variance (m = 50, 100)'});
+     ax=axes('Parent',fig,'Position',[.36 y .23 .30]); weight_panel(ax,P,nodes,cm(ix,1),max(cm(ix,1)),{kind,'Mean (m = 30, 50)'});
+     ax=axes('Parent',fig,'Position',[.68 y .23 .30]); weight_panel(ax,P,nodes,cv(ix,1),max(cv(ix,1)),{kind,'Variance (m = 30, 50)'});
     end
   end
   drawnow;
@@ -408,31 +519,21 @@ end
 end
 
 function mesh_panel(ax,P,T,D)
-% Draw directly into the specified axes; no implicit current axes or legend.
-patch('Parent',ax,'Faces',T,'Vertices',P,'FaceColor','none','EdgeColor',[.65 .69 .73]);
-line('Parent',ax,'XData',P(D,1),'YData',P(D,2),'LineStyle','none','Marker','o','MarkerFaceColor','r','MarkerEdgeColor','r','MarkerSize',5);
-format_square(ax); title(ax,'Cell complex','FontSize',14);
-xlabel(ax,{'x','Red: Dirichlet (y = 0)'},'FontSize',11);
+E=edges(triangulation(T,P)); X=[P(E(:,1),1),P(E(:,2),1),nan(size(E,1),1)]'; Y=[P(E(:,1),2),P(E(:,2),2),nan(size(E,1),1)]'; Z=[P(E(:,1),3),P(E(:,2),3),nan(size(E,1),1)]';
+line('Parent',ax,'XData',X(:),'YData',Y(:),'ZData',Z(:),'Color',[.65 .69 .73],'LineWidth',.4);
+hold(ax,'on'); scatter3(ax,P(D,1),P(D,2),P(D,3),12,'r','filled'); hold(ax,'off');
+format_cube(ax); title(ax,{'Regular grid','Red: Dirichlet (z = 0)'},'FontSize',12);
 end
-
 function weight_panel(ax,P,ids,vals,mx,ttl)
-ids=ids(:); vals=vals(:);
-assert(numel(ids)==numel(vals),'Weight and vertex counts differ.');
-assert(all(isfinite(vals)),'Nonfinite recovered weights.');
-line('Parent',ax,'XData',[0 1 1 0 0],'YData',[0 0 1 1 0],'Color',[.7 .7 .7]);
-hold(ax,'on');
-map=parula(256); upper=max(mx,eps);
-scatter(ax,P(ids,1),P(ids,2),24,vals,'filled');
-format_square(ax); colormap(ax,map); set(ax,'CLim',[0 upper]);
-pos=get(ax,'Position'); cb=colorbar(ax); set(ax,'Position',pos);
-set(cb,'Position',[pos(1)+pos(3)+.012 pos(2) .012 pos(4)],'FontSize',11);
-title(ax,ttl,'FontSize',13,'FontWeight','bold'); hold(ax,'off');
+ids=ids(:); vals=vals(:); assert(numel(ids)==numel(vals) && all(isfinite(vals)),'Invalid weights.');
+scatter3(ax,P(ids,1),P(ids,2),P(ids,3),18,vals,'filled');
+format_cube(ax); colormap(ax,parula(256)); set(ax,'CLim',[0 max(mx,eps)]);
+pos=get(ax,'Position'); cb=colorbar(ax); set(ax,'Position',pos); set(cb,'Position',[pos(1)+pos(3)+.012 pos(2) .012 pos(4)],'FontSize',10);
+title(ax,ttl,'FontSize',12,'FontWeight','bold');
 end
-
-function format_square(ax)
-set(ax,'XLim',[-.04 1.04],'YLim',[-.04 1.04],'DataAspectRatio',[1 1 1], ...
-    'XTick',[0 .5 1],'YTick',[0 .5 1],'FontSize',11,'Box','on','Layer','top');
-view(ax,2); xlabel(ax,'x','FontSize',11); ylabel(ax,'y','FontSize',11);
+function format_cube(ax)
+set(ax,'XLim',[-.04 1.04],'YLim',[-.04 1.04],'ZLim',[-.04 1.04],'DataAspectRatio',[1 1 1],'XTick',[0 1],'YTick',[0 1],'ZTick',[0 1],'FontSize',10,'Box','on');
+view(ax,[-37.5 25]); xlabel(ax,'x'); ylabel(ax,'y'); zlabel(ax,'z'); grid(ax,'on');
 end
 
 function T=weight_statistics(W,sizes,noise,repeats,u)
@@ -469,7 +570,7 @@ for j=1:numel(p)
     for i=1:numel(m)
         for r=1:nr
             w=W(:,i,j,r); v=w(1:N); a=w(N+1:end);
-            A(end+1,:)=[m(i),p(j),r,flags(i,j,r),res(i,j,r),nul(i,j,r),rankF(i,j,r),ic(i,j,r),fc(i,j,r),fr(i,j,r),me(i,j,r),abs(sum(v)-1),abs(sum(a)-3),min(w)];
+            A(end+1,:)=[m(i),p(j),r,flags(i,j,r),res(i,j,r),nul(i,j,r),rankF(i,j,r),ic(i,j,r),fc(i,j,r),fr(i,j,r),me(i,j,r),abs(sum(v)-1),abs(sum(a)-5),min(w)];
             e=ae(:,i,j,r); f=re(:,i,j,r); g=rm(:,i,j,r);
             Q(end+1,:)=[m(i),p(j),r,mean(e),median(e),std(e),max(e),mean(f),median(f),std(f),max(f),mean(g)];
             for t=1:2
@@ -491,5 +592,29 @@ P=array2table(Q,'VariableNames',{'TrainingSize','NoisePercent','Repeat','MeanMAE
 B=array2table(X,'VariableNames',{'TrainingSize','NoisePercent','Repeat','WeightType','AbsoluteL2Change','RelativeL2ChangePercent','MeanAbsoluteChange','MaxAbsoluteChange'});
 C=array2table(Y,'VariableNames',{'PreviousM','CurrentM','NoisePercent','Repeat','WeightType','AbsoluteL2Change','RelativeL2ChangePercent','MeanAbsoluteChange','MaxAbsoluteChange'});
 D=array2table(G,'VariableNames',{'TrainingSize','NoisePercent','NumRealizations','MeanMAE','MeanRelativePercent','MaxRelativePercent','BetweenRepeatRelativeSD','DomainNoiseChangePercent','BoundaryNoiseChangePercent','MaxDomainSumError','MaxBoundarySumError','MinWeight','MaxForwardMeanRelativeResidualPercent'});
-labels={'DomainArea';'NeumannLength'}; B.WeightType=labels(B.WeightType); C.WeightType=labels(C.WeightType);
+labels={'DomainVolume';'NeumannArea'}; B.WeightType=labels(B.WeightType); C.WeightType=labels(C.WeightType);
+end
+
+function [Summary,Tests]=reference_predictions(w0,geoW,K,dofs,J,free,N,F,Tr,U,test)
+% ReferenceID 1: uniform weights; 2: geometric quadrature weights.
+A=zeros(2,8); B=zeros(2*numel(test),5);
+for b=1:2
+    if b==1, w=w0; else, w=geoW; end
+    S=sparse(3*N,3*N);
+    for j=1:N, d=dofs{j}; S(d,d)=S(d,d)+w(j)*K{j}; end
+    aw=zeros(N,1); aw(J)=w(N+1:end);
+    rhs=bsxfun(@times,kron(w(1:N),ones(3,1)),F(:,test))+bsxfun(@times,kron(aw,ones(3,1)),Tr(:,test));
+    Sf=full(S(free,free)); [Y,D]=eig((Sf+Sf')/2); dd=diag(D);
+    tol=max(size(Sf))*eps(max(abs(dd))); keep=dd>tol;
+    assert(any(keep) && min(dd)>=-tol,'Invalid reference stiffness spectrum.');
+    pred=zeros(3*N,numel(test)); pred(free,:)=Y(:,keep)*bsxfun(@rdivide,Y(:,keep)'*rhs(free,:),dd(keep));
+    err=pred-U(:,test); point=reshape(sqrt(sum(reshape(err.^2,3,N,numel(test)),1)),N,[]);
+    mae=mean(point,1); rmse=sqrt(mean(point.^2,1)); rel=100*sqrt(sum(err.^2,1))./sqrt(sum(U(:,test).^2,1));
+    res=100*sqrt(sum((Sf*pred(free,:)-rhs(free,:)).^2,1))./max(sqrt(sum(rhs(free,:).^2,1)),realmin);
+    assert(all(isfinite(pred(:))) && all(isfinite(rel)),'Invalid reference prediction.');
+    A(b,:)=[b,mean(mae),sqrt(mean(point(:).^2)),mean(rel),sum(keep),numel(free)-sum(keep),max(dd)/min(dd(keep)),mean(res)];
+    ix=(b-1)*numel(test)+(1:numel(test)); B(ix,:)=[b*ones(numel(test),1),test(:),mae(:),rmse(:),rel(:)];
+end
+Summary=array2table(A,'VariableNames',{'ReferenceID','TestMAE','TestRMSE','MeanRelativeL2Percent','ForwardRank','ForwardNullity','EffectiveCondition','MeanRelativeResidualPercent'});
+Tests=array2table(B,'VariableNames',{'ReferenceID','SolutionID','MAE','RMSE','RelativeL2Percent'});
 end
