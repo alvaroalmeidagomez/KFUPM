@@ -135,3 +135,14 @@ not exact solutions. The original MSE figure and other numerical diagnostics
 are retained. All four new tables are saved in results.mat.
 The new output directory avoids stale figures from previous versions.
 MATLAB execution was not performed for this revision.
+
+UNNORMALIZED POLYNOMIAL FIELDS
+------------------------------
+Each coefficient matrix is amplitude(s)*randn(nm,3), with independent
+log-uniform amplitude factors between 1e-3 and 1e3. No displacement
+normalization is applied. Body forces and tractions are derived from
+the same coefficients. Relative noise remains unchanged. The unweighted
+least-squares objective gives larger fields greater influence.
+polynomial_magnitudes.csv reports factors, coefficient maxima, nodal
+maxima and displacement L2 norms for all 70 fields. These are also
+saved in results.mat. MATLAB execution has not been verified.

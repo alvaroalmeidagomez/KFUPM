@@ -46,11 +46,19 @@ end
 % All modes vanish on z=0; derivatives are evaluated analytically.
 [a,b,c]=ndgrid(0:3,0:3,1:4); ex=[a(:),b(:),c(:)]; ex=ex(sum(ex,2)<=5,:); nm=size(ex,1);
 U=zeros(3*N,70); F=U; Tr=U; coeff=zeros(nm,3,70);
+% Independent log-uniform amplitude factors; no field normalization.
+logAmplitudeRange=[-3,3];
+amplitude=10.^(logAmplitudeRange(1)+diff(logAmplitudeRange)*rand(70,1));
 for s=1:70
- A=randn(nm,3); [u,f,t]=manufactured(P,normal,ex,A); scale=.01/max(sqrt(sum(u.^2,2))); coeff(:,:,s)=scale*A;
- U(:,s)=reshape((scale*u)',[],1); F(:,s)=reshape((scale*f)',[],1); Tr(:,s)=reshape((scale*t)',[],1);
+ A=amplitude(s)*randn(nm,3); coeff(:,:,s)=A;
+ [u,f,t]=manufactured(P,normal,ex,A);
+ U(:,s)=reshape(u',[],1); F(:,s)=reshape(f',[],1); Tr(:,s)=reshape(t',[],1);
 end
 order=randperm(70); train=order(1:50); test=order(51:end); sizes=10:10:50; noise=0:10; repeats=5;
+role=repmat({'Test'},70,1); role(train)=repmat({'Training'},50,1);
+peak=sqrt(sum(reshape(U.^2,3,N,70),1));
+PolynomialMagnitudes=table((1:70)',role,amplitude,max(abs(reshape(coeff,[],70)),[],1)',max(reshape(peak,N,70),[],1)',sqrt(sum(U.^2,1))','VariableNames',{'SolutionID','Role','AmplitudeFactor','MaxAbsCoefficient','MaxNodalMagnitude','DisplacementL2'});
+disp(PolynomialMagnitudes); writetable(PolynomialMagnitudes,fullfile(out,'polynomial_magnitudes.csv'));
 % Same noise realization across nested subsets and scaled noise levels.
 H=zeros(2,L); H(1,1:N)=1; H(2,N+1:end)=1; target=[1;5]; w0=[ones(N,1)/N;5*ones(nA,1)/nA];
 opts=optimoptions('quadprog','Algorithm','interior-point-convex','Display','off');
@@ -233,7 +241,7 @@ for g=1:ng
 end
 PeakStatistics=[CumulativeSummary(:,{'TrainingSizes','WeightType'}),table(PeakVertex,PeakVariance)];
 writetable(PeakStatistics,fullfile(out,'noise_free_peak_variance.csv'));
-save(fullfile(out,'results.mat'),'P','T','E','B','D','J','CellComplexInfo','U','F','Tr','coeff','ex','train','test','sizes','noise','repeats','weights','MAE','REL','RMS','residual','nullity','flags','forwardRank','forwardResidual','individual','Summary','TestCases','WeightErrors','UniformWeights','MSEV','MSEA','VolumeStatistics','AreaStatistics','VolumeStatisticsByRepeat','AreaStatisticsByRepeat','individualRel','individualRMSE','TestAll','TestCasesRelative','VarByRepeat','VarM','VarRelative','VarianceTable','AllWeights','w0','CumMean','CumVar','CumSD','CumNormalizedVar','CumulativeStats','CumulativeSummary','GroupLabels','ends','ConsecutiveChanges','PeakStatistics'); fprintf('Results saved in %s\n',out);
+save(fullfile(out,'results.mat'),'P','T','E','B','D','J','CellComplexInfo','U','F','Tr','coeff','amplitude','logAmplitudeRange','PolynomialMagnitudes','ex','train','test','sizes','noise','repeats','weights','MAE','REL','RMS','residual','nullity','flags','forwardRank','forwardResidual','individual','Summary','TestCases','WeightErrors','UniformWeights','MSEV','MSEA','VolumeStatistics','AreaStatistics','VolumeStatisticsByRepeat','AreaStatisticsByRepeat','individualRel','individualRMSE','TestAll','TestCasesRelative','VarByRepeat','VarM','VarRelative','VarianceTable','AllWeights','w0','CumMean','CumVar','CumSD','CumNormalizedVar','CumulativeStats','CumulativeSummary','GroupLabels','ends','ConsecutiveChanges','PeakStatistics'); fprintf('Results saved in %s\n',out);
 end
 function A=expandA(w,J,N)
 A=zeros(N,size(w,2)); A(J,:)=w;
