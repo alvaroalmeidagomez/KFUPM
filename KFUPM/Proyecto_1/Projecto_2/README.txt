@@ -1,148 +1,100 @@
-THREE-DIMENSIONAL ELASTICITY: TRAINING AND VALIDATION
-==================================================
+TWO-DIMENSIONAL ELASTICITY: TRAINING AND VALIDATION
+=================================================
+MATLAB R2017b; Optimization Toolbox (quadprog).
+Keep both .m files together and run run_elasticity_square_validation.
+Enter the number of vertices (default 300, minimum 40).
 
-Overview
---------
-This program learns vertex-based volume and Neumann boundary weights
-from manufactured solutions of continuous linear elasticity on the
-unit cube and evaluates their predictive accuracy on unseen solutions.
+Configuration
+- Unit square [0,1]^2, Delaunay triangles, approximately 20% boundary nodes.
+- Dirichlet y=0; Neumann on remaining three sides, excluding Dirichlet nodes.
+- Plane strain, lambda=mu=1; two displacement components per vertex.
+- 120 unnormalized polynomial fields, amplitude factors log-uniform 1e-3 to 1e3.
+- 100 training fields and 20 independent test fields.
+- Nested training sizes m=50,100; noise 0%,5%,10%; three independent
+  realizations per positive level, shared across nested sizes and scaled levels.
+- Noise is applied only to training displacements; fixed seed 42.
+- Nonnegative domain area weights sum to 1; Neumann length weights sum to 3.
+- Uniform references: 1/N and 3/nA, respectively.
+- Effective normals are edge-length-weighted at Neumann vertices.
 
-Requirements and execution
---------------------------
-MATLAB R2017b and Optimization Toolbox (quadprog).
-Keep both MATLAB files in the same folder, set it as the current
-MATLAB folder, and run:
+Method and outputs
+The inverse problem minimizes mean squared equilibrium residuals. The forward
+problem uses recovered weights and a minimum-norm solution. MAE is mean nodal
+Euclidean error; RMSE is root mean squared nodal Euclidean error; relative L2
+percent is averaged over 20 test fields and then over noise realizations.
+Larger polynomial fields have greater influence in the unweighted objective.
 
-    run_elasticity_cube_validation
+Results directory: square_validation_results_statistics_m50_m100/
+Four figures are generated; all numerical diagnostics are retained:
+figure1_weights.png: mesh and noise-free weights for m=50,100.
+figure2_test_error.png: MAE and mean relative L2 percent.
+figure3_uniform_weight_mse.png: MSE versus uniform references.
+figure4_combined_statistics.png: domain area statistics (top row) and
+Neumann boundary length statistics (bottom row). Each row contains the cell
+complex, mean and population variance for the cumulative group [50,100].
 
-Enter the total number of vertices (minimum 40, default 300).
+CSV outputs: cell_complex_information, polynomial_magnitudes, summary,
+noise_free_test_cases, noise_free_test_cases_relative, noise_free_weights,
+uniform_weight_mse, uniform_weights, volume_weight_statistics,
+area_weight_statistics, volume_weight_statistics_by_repeat,
+area_weight_statistics_by_repeat, all_test_cases, vertex_variance_across_m,
+all_recovered_weights, noise_free_cumulative_vertex_statistics,
+noise_free_cumulative_summary, noise_free_consecutive_changes,
+noise_free_volume_statistics, noise_free_area_statistics,
+noise_free_peak_variance. results.mat stores experimental data and diagnostics.
+Legacy filenames and table labels Volume and Area are retained for compatibility:
+Volume means domain area and Area means Neumann boundary length in 2D.
+Six configurations; 14 distinct reconstructions in total. Zero-noise copies
+in the full arrays are not independent experiments. Spatial statistics tables
+contain six summary rows and 14 individual rows per weight type.
+Population variance across m is computed within each repeat and noise level;
+normalized variance divides by the squared uniform reference. Consecutive
+changes use m=100 as the final reference. Uniform weights and m=100 are not truth.
+No exact reference weights are prescribed; variance is not proof of stability.
+MATLAB execution and rendering have not been verified.
 
-Experimental setup
-------------------
-- Delaunay tetrahedral cell complex; approximately 20% boundary nodes.
-- Homogeneous Dirichlet conditions on z = 0; Neumann elsewhere.
-- Lame parameters: lambda = mu = 1.
-- 70 manufactured polynomial displacement fields: 50 training, 20 test.
-- Nested training subsets: 10, 20, 30, 40 and 50 solutions.
-- Relative Gaussian displacement noise: 0%, 5%, and 10%.
-- Three noise realizations per positive noise level; fixed random seed.
+GRAPHICS AND DIAGNOSTICS
+All numerical tables and results.mat are saved before plotting. Figures use
+1000 x 680 pixel windows, explicit axes for spatial plots, and 300 DPI PNG
+and editable FIG exports. Graphics failures are reported in graphics_errors.txt.
+To regenerate figures without solving again, run
+elasticity_square_validation('replot'). Old separate figure files from previous
+runs are not automatically deleted. MATLAB execution has not been verified.
 
-Methodology
------------
-The inverse problem minimizes the mean squared discrete equilibrium
-residual with nonnegative weights, total volume 1 and Neumann area 5.
-The forward problem uses the recovered weights and a minimum-norm
-solution of the discrete equilibrium system. Test displacements are
-compared with the analytical fields using mean nodal Euclidean error
-(MAE). Noise is applied only to training displacements.
+Only two MATLAB files are required: elasticity_square_validation.m and
+run_elasticity_square_validation.m. All plotting helpers are local functions.
 
-Output files (cube_validation_results_statistics/)
---------------------------------------
-figure1_weights.png       Mesh and noise-free recovered weights.
-figure2_test_error.png    Test MAE (top) and mean relative L2 error over 20 tests (bottom).
-summary.csv              Errors and numerical diagnostics.
-noise_free_test_cases.csv Individual test errors without noise.
-noise_free_weights.csv   Recovered volume and boundary weights.
-results.mat              MATLAB workspace and experimental data.
+ADDITIONAL DIAGNOSTICS
+solver_diagnostics.csv: 14 independent reconstructions; effective spectral
+conditions of R/scale+H'*H and positive stiffness spectrum, not constrained
+QP condition numbers; augmented nullity uses relative threshold 1e-10.
+prediction_distribution.csv: per-reconstruction distribution over 20 tests.
+noise_sensitivity.csv: changes relative to noise-free weights at the same m.
+training_size_sensitivity.csv: paired changes from m=50 to m=100.
+diagnostic_summary.csv: six configurations, errors, sensitivity, feasibility.
+All five tables also stored in results.mat. Duplicate zero-noise rows are
+excluded from all_test_cases.csv and all_recovered_weights.csv.
+Replot rejects saved results with different training sizes.
+Static review only; MATLAB and Octave unavailable for execution.
 
-Remarks
--------
-No exact reference weights are prescribed. Noise-free prediction errors
-may remain because of discretization. At edges and corners, tractions
-use a fixed face-area-weighted effective normal. The manufactured
-solutions are generated independently of the discrete forward solver.
-MATLAB R2017b execution has not yet been verified.
+TRAINING INFORMATION AND PAIRED VALIDATION
+training_information.csv: polynomial-space dimension, numerical ranks of
+coefficients and displacements, displacement norm range, energy share of
+the largest 10 percent of training fields and energy effective sample size
+(sum energy)^2/sum squared energy. Energy is squared displacement L2 norm,
+not exact influence on the inverse objective. Random fields need not be
+linearly independent; the polynomial space has dimension 26.
+paired_prediction.csv: seven paired comparisons of m=50 versus m=100,
+using identical test fields and matched noise realizations. Negative change
+in percentage points means improvement. Both tables are saved in results.mat.
 
-UNIFORM WEIGHT COMPARISON
-Figure 1 labels the red Dirichlet vertices (z = 0).
-Uniform reference weights are V = 1/N and A = 5/nA on Neumann vertices, zero elsewhere.
-The mean squared differences are computed separately over all volume vertices and admissible Neumann vertices, then averaged over noise repetitions. These are deviations from a reference, not errors against exact physical weights.
-Additional outputs:
-  figure3_uniform_weight_mse.png: both MSE heatmaps.
-  uniform_weight_mse.csv: MSE and standard deviations for all 15 configurations.
-  uniform_weights.csv: uniform reference weights at every vertex.
-
-ADDITIONAL OUTPUTS
-Mean relative displacement error (%) = mean(100*norm(pred_j-U_j,2)/norm(U_j,2))
-over the 20 test fields for each repeat, then averaged over repeats.
-Each test field has equal importance.
-Relative weight deviation (%) = 100*norm(w-w_uniform,2)/norm(w_uniform,2),
-computed separately for volume and Neumann area weights, then averaged.
-Uniform weights are references, not ground truth.
-Vertexwise variance uses the population variance across m=10,20,30,40,50
-within each repeat and noise level, averaged over repeats. Normalized variance
-divides by the squared uniform reference weight. This is dimensionless.
-Area variance is defined only on Neumann vertices. Variance is not a proof
-of inverse stability; it measures sensitivity to the selected training sizes.
-The relative weight deviation figure is removed.
-Five figures are generated. All-noise variance and RMSE remain in numerical tables.
-all_test_cases.csv: per-case MAE, RMSE and relative L2 for all runs.
-noise_free_test_cases_relative.csv: per-case relative errors without noise.
-vertex_variance_across_m.csv: absolute and normalized vertex variance.
-all_recovered_weights.csv: all weights and nodal deviations from uniform.
-summary.csv also includes mean relative error and repeat SD.
-Zero-noise repetitions are identical copies, not independent experiments.
-No MATLAB execution was performed for this revision.
-
-Use a fresh results directory or remove old figures manually before rerunning.
-
-NOISE-FREE CUMULATIVE STATISTICS
-For each vertex, use the recovered weights at m=10,20; then 10,20,30;
-then 10,20,30,40; and finally 10,20,30,40,50. These are nested training
-sizes on the same fixed mesh, not different vertex counts.
-Mean = sum(w)/k; population variance = sum((w-mean).^2)/k.
-Only the first zero-noise repeat is used (other repeats are copies).
-Volume and area are treated separately; area uses Neumann vertices only.
-Normalized variance divides by the squared uniform reference.
-figure4_volume_statistics.png: mesh and two rows of volume mean/variance.
-figure5_area_statistics.png: mesh and two rows of Neumann area mean/variance.
-Both figures use four groups and a shared color scale within each row.
-noise_free_cumulative_vertex_statistics.csv: per-vertex mean, variance, SD
-and normalized variance for every group.
-noise_free_cumulative_summary.csv: spatial summaries for each group/type,
-including total mean weights, spatial mean and maximum variance.
-results.mat includes all cumulative arrays and both tables.
-The statistics describe variation across nested reconstructions, not
-independent samples or a proof of convergence or stability.
-MATLAB execution has not been verified.
-
-ADDITIONAL NOISE-FREE DIAGNOSTICS
-noise_free_volume_statistics.csv and noise_free_area_statistics.csv:
-separate vertexwise cumulative statistics by weight type.
-noise_free_consecutive_changes.csv: absolute and relative L2 changes between
-consecutive training sizes, mean and maximum absolute nodal changes,
-distance to the m=50 reconstruction and cumulative mean deviation from
-uniform weights. Relative consecutive changes use the previous weight
-vector as denominator. The m=50 reconstruction is a reference, not truth.
-noise_free_peak_variance.csv: vertex ID and maximum variance per group/type
-(first vertex in case of a tie). Both new diagnostic tables are in results.mat.
-Five figures are generated; remove obsolete PNGs from previous runs manually.
-Layout was revised with explicit axes and heading positions; MATLAB rendering
-and execution have not been verified.
-
-SPATIAL WEIGHT STATISTICS AGAINST UNIFORM REFERENCES
----------------------------------------------------
-volume_weight_statistics.csv and area_weight_statistics.csv: 15 rows each,
-one per training size and noise level. Recovered mean, population variance,
-population SD, minimum, maximum and sum are calculated within each spatial
-distribution and then averaged over the three noise realizations (one at zero
-noise). Thus RecoveredMin and RecoveredMax are averages of spatial extrema,
-not extrema over all realizations. Uniform statistics appear alongside.
-volume_weight_statistics_by_repeat.csv and area_weight_statistics_by_repeat.csv:
-215 rows each, with the same statistics for each individual reconstruction.
-Area statistics include Neumann vertices only. Uniform weights are references,
-not exact solutions. The original MSE figure and other numerical diagnostics
-are retained. All four new tables are saved in results.mat.
-The new output directory avoids stale figures from previous versions.
-MATLAB execution was not performed for this revision.
-
-UNNORMALIZED POLYNOMIAL FIELDS
-------------------------------
-Each coefficient matrix is amplitude(s)*randn(nm,3), with independent
-log-uniform amplitude factors between 1e-3 and 1e3. No displacement
-normalization is applied. Body forces and tractions are derived from
-the same coefficients. Relative noise remains unchanged. The unweighted
-least-squares objective gives larger fields greater influence.
-polynomial_magnitudes.csv reports factors, coefficient maxima, nodal
-maxima and displacement L2 norms for all 70 fields. These are also
-saved in results.mat. MATLAB execution has not been verified.
+ADDITIONAL AUDIT TABLES
+noise_audit.csv: 14 rows, actual relative noise range and absolute RMS
+perturbation across training fields.
+objective_comparison.csv: 14 rows, recovered and feasible uniform equilibrium
+residual RMS on the same training data; ratio in percent.
+uniform_relative_deviation.csv: 28 rows, relative L1 and L2 deviations from
+uniform weights, mean absolute deviation and near-zero weight count (threshold
+1e-8 times uniform weight). These are deviations, not errors against truth.
+All three tables are saved in results.mat. Rank-deficient forward systems
+produce a warning and retain the minimum-norm solution.

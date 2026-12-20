@@ -17,17 +17,17 @@ close all;
 %
 % Experiment 1: Cell complex and manufactured solutions
 %
-% Generate a three-dimensional tetrahedral cell complex
-% on the unit cube [0,1]^3.
+% Generate a two-dimensional triangular cell complex
+% on the unit square [0,1]^2.
 %
 % Approximately 20 percent of the vertices lie on the boundary.
-% The Dirichlet boundary is the bottom face (z = 0), while
-% the remaining five faces define the Neumann boundary.
+% The Dirichlet boundary is the bottom edge (y = 0), while
+% the remaining three edges define the Neumann boundary.
 %
-% Generate 70 analytical manufactured solutions of the
+% Generate 120 analytical manufactured solutions of the
 % continuous linear elasticity problem:
 %
-%       50 solutions for training.
+%       100 solutions for training.
 %       20 independent solutions for testing.
 %
 % Experiment 2: Joint inverse problem
@@ -35,7 +35,7 @@ close all;
 % Recover common volume and boundary weights using different
 % numbers of training displacement fields:
 %
-%       m = 10, 20, 30, 40, 50.
+%       m = 50, 100.
 %
 % The objective function is the mean squared equilibrium
 % residual across the selected training experiments.
@@ -62,7 +62,7 @@ close all;
 % uniformly distributed reference weights:
 %
 %       V_i = 1/N,
-%       A_i = 5/N_N,
+%       A_i = 3/N_N,
 %
 % where N is the total number of vertices and N_N is the
 % number of Neumann vertices.
@@ -91,18 +91,18 @@ disp(' ');
 disp('============================================================');
 disp('EXPERIMENTAL CONFIGURATION');
 disp('============================================================');
-disp('Domain: Three-dimensional unit cube');
-disp('Dirichlet boundary: z = 0');
-disp('Neumann boundary: Remaining five faces');
+disp('Domain: Two-dimensional unit square');
+disp('Dirichlet boundary: y = 0');
+disp('Neumann boundary: Remaining three edges');
 disp('Boundary vertices: Approximately 20 percent');
-disp('Total volume: 1');
-disp('Neumann surface area: 5');
+disp('Total domain area: 1');
+disp('Neumann boundary length: 3');
 disp('Lame parameters: lambda = 1, mu = 1');
-disp('Manufactured solutions: 70 (unnormalized)');
+disp('Manufactured solutions: 120 (unnormalized)');
 disp('Random amplitude factors: 1e-3 to 1e3 (log-uniform)');
-disp('Training solutions: 50');
+disp('Training solutions: 100');
 disp('Testing solutions: 20');
-disp('Training sample sizes: 10, 20, 30, 40, 50');
+disp('Training sample sizes: 50, 100');
 disp('Displacement noise levels: 0, 5, 10 percent');
 disp('Independent noise realizations: 3');
 disp('============================================================');
@@ -126,18 +126,18 @@ addpath(fileparts(mfilename('fullpath')));
 % Figure 2: Absolute MAE and mean relative displacement error over 20 tests.
 % Figure 3: Mean squared deviations from uniform weights.
 % Tables: recovered versus uniform spatial statistics by weight type.
-% Figure 4: Noise-free cumulative volume means and variances.
-% Figure 5: Noise-free cumulative Neumann area means and variances.
+% Figure 4: Noise-free cumulative statistics: domain area (top)
+% and Neumann boundary length (bottom), with means and variances.
 % Additional tables: consecutive changes and peak vertex variance.
-% Groups: [10 20], [10 20 30], [10 20 30 40], [10 20 30 40 50].
+% Groups: [50 100].
 % RMSE and all-noise variance remain in numerical tables.
 %
 % Numerical tables and figures are automatically saved in
-% the cube_validation_results_statistics directory.
+% the square_validation_results_statistics_m50_m100 directory.
 
 tic;
 
-elasticity_cube_validation;
+elasticity_square_validation;
 
 elapsedTime = toc;
 
@@ -149,5 +149,5 @@ disp('Numerical experiments completed.');
 disp('============================================================');
 fprintf('Total computational time: %.2f seconds\n', elapsedTime);
 fprintf('Total computational time: %.2f minutes\n', elapsedTime/60);
-disp('Results directory: cube_validation_results_statistics');
+disp('Results directory: square_validation_results_statistics_m50_m100');
 disp('============================================================');
