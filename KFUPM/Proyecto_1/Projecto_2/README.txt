@@ -24,8 +24,8 @@ Experimental setup
 - Lame parameters: lambda = mu = 1.
 - 70 manufactured polynomial displacement fields: 50 training, 20 test.
 - Nested training subsets: 10, 20, 30, 40 and 50 solutions.
-- Relative Gaussian displacement noise: 0% to 10%, in 1% increments.
-- Five noise realizations per positive noise level; fixed random seed.
+- Relative Gaussian displacement noise: 0%, 5%, and 10%.
+- Three noise realizations per positive noise level; fixed random seed.
 
 Methodology
 -----------
@@ -59,7 +59,7 @@ Uniform reference weights are V = 1/N and A = 5/nA on Neumann vertices, zero els
 The mean squared differences are computed separately over all volume vertices and admissible Neumann vertices, then averaged over noise repetitions. These are deviations from a reference, not errors against exact physical weights.
 Additional outputs:
   figure3_uniform_weight_mse.png: both MSE heatmaps.
-  uniform_weight_mse.csv: MSE and standard deviations for all 55 configurations.
+  uniform_weight_mse.csv: MSE and standard deviations for all 15 configurations.
   uniform_weights.csv: uniform reference weights at every vertex.
 
 ADDITIONAL OUTPUTS
@@ -122,14 +122,14 @@ and execution have not been verified.
 
 SPATIAL WEIGHT STATISTICS AGAINST UNIFORM REFERENCES
 ---------------------------------------------------
-volume_weight_statistics.csv and area_weight_statistics.csv: 55 rows each,
+volume_weight_statistics.csv and area_weight_statistics.csv: 15 rows each,
 one per training size and noise level. Recovered mean, population variance,
 population SD, minimum, maximum and sum are calculated within each spatial
-distribution and then averaged over the five noise realizations (one at zero
+distribution and then averaged over the three noise realizations (one at zero
 noise). Thus RecoveredMin and RecoveredMax are averages of spatial extrema,
 not extrema over all realizations. Uniform statistics appear alongside.
 volume_weight_statistics_by_repeat.csv and area_weight_statistics_by_repeat.csv:
-255 rows each, with the same statistics for each individual reconstruction.
+215 rows each, with the same statistics for each individual reconstruction.
 Area statistics include Neumann vertices only. Uniform weights are references,
 not exact solutions. The original MSE figure and other numerical diagnostics
 are retained. All four new tables are saved in results.mat.

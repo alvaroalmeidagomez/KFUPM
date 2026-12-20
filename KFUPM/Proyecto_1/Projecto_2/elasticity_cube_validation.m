@@ -54,7 +54,7 @@ for s=1:70
  [u,f,t]=manufactured(P,normal,ex,A);
  U(:,s)=reshape(u',[],1); F(:,s)=reshape(f',[],1); Tr(:,s)=reshape(t',[],1);
 end
-order=randperm(70); train=order(1:50); test=order(51:end); sizes=10:10:50; noise=0:10; repeats=5;
+order=randperm(70); train=order(1:50); test=order(51:end); sizes=10:10:50; noise=[0,5,10]; repeats=3;
 role=repmat({'Test'},70,1); role(train)=repmat({'Training'},50,1);
 peak=sqrt(sum(reshape(U.^2,3,N,70),1));
 PolynomialMagnitudes=table((1:70)',role,amplitude,max(abs(reshape(coeff,[],70)),[],1)',max(reshape(peak,N,70),[],1)',sqrt(sum(U.^2,1))','VariableNames',{'SolutionID','Role','AmplitudeFactor','MaxAbsCoefficient','MaxNodalMagnitude','DisplacementL2'});
@@ -62,7 +62,7 @@ disp(PolynomialMagnitudes); writetable(PolynomialMagnitudes,fullfile(out,'polyno
 % Same noise realization across nested subsets and scaled noise levels.
 H=zeros(2,L); H(1,1:N)=1; H(2,N+1:end)=1; target=[1;5]; w0=[ones(N,1)/N;5*ones(nA,1)/nA];
 opts=optimoptions('quadprog','Algorithm','interior-point-convex','Display','off');
-MAE=nan(5,11,repeats); REL=MAE; RMS=MAE; residual=MAE; nullity=MAE; flags=MAE; forwardRank=MAE; forwardResidual=MAE; weights=nan(L,5,11,repeats); individual=nan(20,5,11,repeats); individualRel=individual; individualRMSE=individual;
+MAE=nan(5,numel(noise),repeats); REL=MAE; RMS=MAE; residual=MAE; nullity=MAE; flags=MAE; forwardRank=MAE; forwardResidual=MAE; weights=nan(L,5,numel(noise),repeats); individual=nan(20,5,numel(noise),repeats); individualRel=individual; individualRMSE=individual;
 for r=1:repeats
  Z=randn(3*N,50); Z(setdiff(1:3*N,free),:)=0;
  for s=1:50, Z(:,s)=Z(:,s)*norm(U(:,train(s)))/norm(Z(:,s)); end
@@ -124,8 +124,8 @@ writetable(array2table([P,W(1:N,:),expandA(W(N+1:end,:),J,N)],'VariableNames',{'
 % Average squared differences over vertices, then over noise realizations.
 DV=bsxfun(@minus,weights(1:N,:,:,:),1/N);
 DA=bsxfun(@minus,weights(N+1:end,:,:,:),5/nA);
-MSEV=reshape(mean(DV.^2,1),5,11,repeats);
-MSEA=reshape(mean(DA.^2,1),5,11,repeats);
+MSEV=reshape(mean(DV.^2,1),5,numel(noise),repeats);
+MSEA=reshape(mean(DA.^2,1),5,numel(noise),repeats);
 meanV=mean(MSEV,3); meanA=mean(MSEA,3);
 sdV=std(MSEV,0,3); sdA=std(MSEA,0,3);
 WeightErrors=table(mgrid(:),pgrid(:),meanV(:),meanA(:),sdV(:),sdA(:), ...
@@ -136,7 +136,7 @@ for k=1:2
  ax=axes('Position',[.09 .59-(k-1)*.47 .80 .30]); if k==1, data=meanV; ttl='Volume weights: MSE against uniform reference'; else, data=meanA; ttl='Boundary weights: MSE against uniform reference'; end
  imagesc(noise,sizes,data); axis xy; colorbar; title(ttl); xlabel('Training displacement noise (%)'); ylabel('Training solutions');
  set(ax,'XTick',noise,'YTick',sizes,'FontSize',11);
- for i=1:5, for j=1:11
+ for i=1:5, for j=1:numel(noise)
   if data(i,j) > (min(data(:))+max(data(:)))/2, tc='k'; else, tc='w'; end
   text(noise(j),sizes(i),sprintf('%.2e',data(i,j)),'HorizontalAlignment','center','Color',tc,'FontSize',9);
  end, end

@@ -40,8 +40,8 @@ close all;
 % The objective function is the mean squared equilibrium
 % residual across the selected training experiments.
 %
-% Consider displacement noise levels from 0 to 10 percent,
-% with five independent realizations for each positive
+% Consider displacement noise levels of 0, 5, and 10 percent,
+% with three independent realizations for each positive
 % noise level.
 %
 % Experiment 3: Forward problem and validation
@@ -103,8 +103,8 @@ disp('Random amplitude factors: 1e-3 to 1e3 (log-uniform)');
 disp('Training solutions: 50');
 disp('Testing solutions: 20');
 disp('Training sample sizes: 10, 20, 30, 40, 50');
-disp('Displacement noise levels: 0 to 10 percent');
-disp('Independent noise realizations: 5');
+disp('Displacement noise levels: 0, 5, 10 percent');
+disp('Independent noise realizations: 3');
 disp('============================================================');
 disp(' ');
 
