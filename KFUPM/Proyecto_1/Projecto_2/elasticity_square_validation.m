@@ -2,9 +2,9 @@ function elasticity_square_validation(mode)
     % Compare a target of 100 vertices with the requested target on the unit square.
     % Call elasticity_square_validation('replot') to reuse saved results.
 
-    root = fullfile(pwd, 'square_validation_results_uniform_bravais_m30_m50');
-    families = {'Hexagonal', 'Quadrilateral'};
-    folders = {fullfile(root, 'hexagonal'), fullfile(root, 'quadrilateral')};
+    root = fullfile(pwd, 'square_validation_results_diagonal_cartesian_m30_m50_jitter5');
+    families = {'Diagonal', 'Cartesian'};
+    folders = {fullfile(root, 'diagonal'), fullfile(root, 'cartesian')};
     redraw = nargin > 0;
 
     if redraw
@@ -25,7 +25,7 @@ function elasticity_square_validation(mode)
         assert(exist('quadprog', 'file') ~= 0, ...
             'This experiment needs quadprog from Optimization Toolbox.');
         requestedCount = read_vertex_count();
-        jitter = 0;  % Exact, unperturbed geometry.
+        jitter = 0.05;
         oldState = rng;
         restoreState = onCleanup(@() rng(oldState)); %#ok<NASGU>
     end
@@ -86,7 +86,7 @@ function check_pair(a, b, shapeName, requestedCount)
     assert(a.Nrequested == 100 && b.Nrequested == requestedCount && b.N > a.N && ...
         size(a.P, 1) == a.N && size(b.P, 1) == b.N, ...
         'The vertex counts do not match. Run the four meshes again.');
-    assert(a.jitter == b.jitter && isequal(a.sizes, [30 50]) && ...
+    assert(a.jitter == 0.05 && a.jitter == b.jitter && isequal(a.sizes, [30 50]) && ...
         isequal(a.noise, [0 5 10]) && a.repeats == 3, ...
         'The saved settings do not match this experiment.');
     check_fields(a, b);
@@ -108,7 +108,7 @@ function result = run_case(shapeName, Nrequested, jitter)
     fprintf('\n%s mesh | N = %d\n', shapeName, Nrequested);
     [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, Nrequested, jitter);
     N = size(P, 1);
-    fprintf('Actual uniform mesh vertex count: %d\n', N);
+    fprintf('Actual mesh vertex count: %d\n', N);
     D = find(P(:, 2) == 0);
     boundary = unique(B(:));
     J = setdiff(boundary, D);
@@ -1436,10 +1436,10 @@ end
 function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, jitter)
     % Use a fixed seed for each mesh type so the same input gives the same mesh.
     switch shapeName
-        case 'Hexagonal'
-            [P0, T, n] = hexagonal_grid(N);
-        case 'Quadrilateral'
-            [P0, T, n] = quadrilateral_grid(N);
+        case 'Diagonal'
+            [P0, T, n] = diagonal_grid(N);
+        case 'Cartesian'
+            [P0, T, n] = cartesian_grid(N);
         otherwise
             error('Unknown mesh type.');
     end
@@ -1450,12 +1450,7 @@ function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, ji
     % Each row vector in T lists the vertices of one cell counterclockwise.
     % Close each loop by linking its last vertex back to its first vertex.
     sides = cellfun(@numel, T);
-    if strcmp(shapeName, 'Quadrilateral')
-        assert(all(sides == 4), 'Every quadrilateral cell must have exactly four vertices.');
-    end
-    if strcmp(shapeName, 'Hexagonal')
-        assert(all(sides == 3), 'Expected Delaunay triangles.');
-    end
+    assert(all(sides == 3 | sides == 4), 'Expected triangles or quadrilaterals.');
     first = cumsum([1; sides(1:end - 1)]);
     last = first + sides - 1;
     vertex = [T{:}]';
@@ -1476,19 +1471,28 @@ function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, ji
     B = E(count == 1, :);
     assert(N - size(E, 1) + numel(T) == 1, 'The mesh fails the Euler check.');
 
-    % Limit each move to a fraction of the shortest edge at that vertex.
+    % Check edge lengths and vertex connectivity.
     edgeLengths = sqrt(sum((P0(E(:, 1), :) - P0(E(:, 2), :)).^2, 2));
     shortest = accumarray(E(:), [edgeLengths; edgeLengths], [N, 1], @min);
     assert(all(shortest > 0), 'The mesh has an isolated vertex or an edge of zero length.');
 
-    % Exact geometry: no displacement, oscillation or random perturbation.
-    assert(jitter == 0, 'Only unperturbed meshes are supported.');
-    P = P0;
+    assert(jitter >= 0 && jitter <= 0.05, 'Invalid mesh geometry setting.');
+    % Reproducible perturbations, independent of the training fields.
+    rng(100 + 100 * strcmp(shapeName, 'Cartesian'), 'twister');
+    theta = 2*pi*rand(N,1);
+    radius = jitter * shortest .* sqrt(rand(N,1));
+    delta = [radius.*cos(theta), radius.*sin(theta)];
+    % Boundary vertices move only tangentially; corners remain fixed.
+    fixedCoordinates = P0 == 0 | P0 == 1;
+    delta(fixedCoordinates) = 0;
+    P = P0 + delta;
+    assert(all(sqrt(sum((P-P0).^2,2)) <= jitter*shortest + 1e-12), ...
+        'Vertex perturbation exceeds the prescribed bound.');
     X = P(vertex, :);
     direction = X(next, :) - X;
     turn = direction(:,1).*direction(next,2) - direction(:,2).*direction(next,1);
     assert(all(turn > 0), 'Cells must be strictly convex and counterclockwise.');
-    measured = edgeLengths;
+    measured = sqrt(sum((P(E(:,1),:) - P(E(:,2),:)).^2,2));
     assert(all(P(:) >= 0 & P(:) <= 1), 'Vertices outside the unit square.');
 
     boundary = unique(B(:));
@@ -1524,59 +1528,58 @@ function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, ji
         'The cell diameter exceeds the edge bound.');
 end
 
-function [P, T, n] = quadrilateral_grid(N)
+function [P, T, n] = cartesian_grid(N)
     % Use complete Cartesian grids only; N is a target count.
     nx = max(10, round(sqrt(N)));
     if N > 100, nx = max(11, nx); end
     ny = nx;
     n = [nx ny];
 
-    % List the four corners of each cell, starting at the lower left.
+    % Triangulate the regular Cartesian grid.
     [x, y] = ndgrid(0:nx - 1, 0:ny - 1);
     P = [x(:) / (nx - 1), y(:) / (ny - 1)];
-    id = reshape(1:nx * ny, nx, ny);
-    corner = id(1:end - 1, 1:end - 1);
-    corner = corner(:);
-    cells = [corner, corner + 1, corner + 1 + nx, corner + nx];
-
-    assert(size(cells,2) == 4 && all(all(diff(sort(cells,2),1,2) > 0)), ...
-        'Each quadrilateral must have four distinct vertices.');
-    T = num2cell(cells, 2);
-end
-
-function [P, T, n] = hexagonal_grid(N)
-    % Globally fitted staggered lattice; no clipped horizontal rows.
-    q = max(8, round(sqrt(N*sqrt(3)/2)));
-    if N > 100, q = max(q, 10); else, q = 9; end
-    m = 2*round(q/sqrt(3)); % even: matching top and bottom rows
-    P = zeros(0,2);
-    for j = 0:m
-        if mod(j,2) == 0
-            x = (0:q)/q;
-        else
-            x = [0, ((0:q-1)+0.5)/q, 1];
-        end
-        P = [P; x(:), repmat(j/m,numel(x),1)]; %#ok<AGROW>
-    end
     DT = delaunayTriangulation(P);
     cells = DT.ConnectivityList;
-    v = P(cells(:,2),:)-P(cells(:,1),:);
-    w = P(cells(:,3),:)-P(cells(:,1),:);
-    flip = v(:,1).*w(:,2)-v(:,2).*w(:,1) < 0;
+    v = P(cells(:,2),:) - P(cells(:,1),:);
+    w = P(cells(:,3),:) - P(cells(:,1),:);
+    flip = v(:,1).*w(:,2) - v(:,2).*w(:,1) < 0;
     cells(flip,[2 3]) = cells(flip,[3 2]);
+    assert(size(cells,1) == 2*(nx-1)*(ny-1), 'Incorrect triangle count.');
     lengths = zeros(size(cells));
     for k = 1:3
-        lengths(:,k) = sqrt(sum((P(cells(:,k),:)-P(cells(:,mod(k,3)+1),:)).^2,2));
+        lengths(:,k) = sqrt(sum((P(cells(:,k),:) - P(cells(:,mod(k,3)+1),:)).^2,2));
     end
-    lengths = sort(lengths,2);
-    d = hypot(0.5/q,1/m);
-    regular = sort([1/q,d,d]);
-    half = sort([0.5/q,1/m,d]);
-    assert(all(min(max(abs(bsxfun(@minus,lengths,regular)),[],2), ...
-        max(abs(bsxfun(@minus,lengths,half)),[],2)) < 1e-10), ...
-        'Unexpected triangle shape.');
+    expected = [1, 1, sqrt(2)]/(nx-1);
+    assert(all(max(abs(bsxfun(@minus,sort(lengths,2),expected)),[],2) < 1e-10), ...
+        'Cartesian triangles must be congruent right isosceles triangles.');
     T = num2cell(cells,2);
-    n = [q m+1];
+end
+
+function [P, T, n] = diagonal_grid(N)
+    % Rotate a square lattice by 45 degrees and fit it to the unit square.
+    q = max(7, round((sqrt(2*N-1)-1)/2));
+    if N > 100, q = max(8,q); else, q = 7; end
+    m = 2*q;
+    [x,y] = ndgrid(0:m,0:m);
+    keep = mod(x+y,2)==0;
+    P = [x(keep),y(keep)]/m;
+    ids = zeros(m+1,m+1);
+    ids(keep) = 1:size(P,1);
+    T = cell(0,1);
+    % Odd-parity sites are centers of diamonds, or boundary half-diamonds.
+    for j = 0:m
+        for i = 0:m
+            if mod(i+j,2)==0, continue; end
+            v = [i+1 j; i j+1; i-1 j; i j-1];
+            v = v(all(v>=0 & v<=m,2),:);
+            c = ids(sub2ind(size(ids),v(:,1)+1,v(:,2)+1));
+            T{end+1,1} = c(:)'; %#ok<AGROW>
+        end
+    end
+    n = [m+1 m+1];
+    assert(size(P,1)==2*q*q+2*q+1, 'Incorrect diagonal vertex count.');
+    assert(sum(cellfun(@numel,T)==4)==2*q*(q-1), 'Incorrect diamond count.');
+    assert(sum(cellfun(@numel,T)==3)==4*q, 'Incorrect boundary triangle count.');
 end
 
 function Info = cell_complex_information(P, T, E, B, D, J, free, cellAreas, h, jitter, Nrequested)
@@ -1637,7 +1640,6 @@ function Info = cell_complex_information(P, T, E, B, D, J, free, cellAreas, h, j
         'Maximum cell diameter',          h
         'Max edge length * sqrt(N)',      longest * sqrt(N)
         'Max cell diameter * sqrt(N)',    h * sqrt(N)
-        'Maximum perturbation fraction',  jitter
     };
     Quantity = data(:, 1);
     Value = cell2mat(data(:, 2));

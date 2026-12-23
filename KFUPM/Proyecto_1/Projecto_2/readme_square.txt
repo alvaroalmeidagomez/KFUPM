@@ -10,8 +10,8 @@ How to run the experiment
        run_elasticity_square_validation
 
 3. Enter a whole number greater than 100. It is a target vertex count.
-   Complete uniform grids are used instead of local refinements.
-   Base counts: hexagonal 115, quadrilateral 100.
+   Complete structured grids are used before vertex perturbation.
+   Base counts: diagonal 113, Cartesian 100.
    The larger grid is always strictly finer than its base grid.
    Actual counts are printed and recorded in the tables and figures.
 
@@ -24,8 +24,8 @@ Where to find the results
 
 The program creates two folders in the current working folder.
 
-    square_validation_results_uniform_bravais_m30_m50/hexagonal/
-    square_validation_results_uniform_bravais_m30_m50/quadrilateral/
+    square_validation_results_diagonal_cartesian_m30_m50_jitter5/diagonal/
+    square_validation_results_diagonal_cartesian_m30_m50_jitter5/cartesian/
 
 Each folder contains 43 CSV tables, one results.mat file and five figures.
 Each figure has an editable FIG file and a PNG file at 300 dpi. A new run
@@ -83,13 +83,17 @@ in the affected folder. An earlier figure may remain there.
 How the meshes are built
 ------------------------
 
-The staggered lattice uses generators (1/q,0) and (1/(2*q),1/m),
-where m is the nearest even integer to 2*q/sqrt(3). The angle approaches
-60 degrees under refinement. Full triangles are congruent and nearly
- equilateral; vertical boundary triangles are congruent right triangles.
-No random perturbation or clipped horizontal rows are used.
-The Cartesian mesh consists exclusively of identical squares.
-Both meshes have zero perturbation, zero curvature and no oscillations.
+The diagonal mesh uses a square lattice rotated by 45 degrees, with
+ generators (1,1)/(2*q) and (-1,1)/(2*q). Interior cells are congruent
+ diamonds; boundary cells are congruent half-diamonds. No internal
+ diagonals are added. The vertex count is 2*q^2+2*q+1.
+The Cartesian mesh uses exact regular grid vertices and Delaunay triangles.
+Each square is split into two congruent right isosceles triangles.
+Either diagonal is valid; the choice can depend on MATLAB version.
+Both initial meshes are then perturbed by up to 5% of the shortest
+incident original edge at each vertex. Boundary vertices move tangentially
+and corners stay fixed. Connectivity is unchanged; edges remain straight.
+Delaunay connectivity is computed before perturbation.
 
 The code uses only polygon edges to find the neighbors of each vertex.
 It checks the vertex count, cell orientation, convexity and shared edges.
@@ -99,8 +103,8 @@ How to check mesh refinement
 ----------------------------
 
 The maximum edge length and cell diameter are O(1/sqrt(N)).
-For triangles the diameter equals the longest edge; for squares it is
-sqrt(2) times the side length.
+Before perturbation, the diagonal mesh diameter is 1/q and the Cartesian
+grid diameter is sqrt(2)/(nx-1). The actual diameter is recomputed.
 They can increase between two nearby values of N when the layout changes.
 The distance between opposite corners of the whole square stays sqrt(2).
 
@@ -148,7 +152,7 @@ Each results.mat file contains two structures. Base holds the base-grid
 results. Requested holds the larger mesh. For example, Base.P contains
 the coordinates of the first mesh and Requested.P those of the second.
 
-    P0       Original unperturbed coordinates
+    P0       Original grid coordinates
     P        Coordinates used for all calculations
     T        Vertex numbers of each cell, in counterclockwise order
     E        Polygon edges
@@ -168,7 +172,3 @@ The arrays repeat the zero-noise fit to keep the same dimensions at every
 noise level. The tables count this fit once. In the table of consecutive
 changes, the current fit uses 50 fields, so its distance to the final
 50-field fit is zero by definition.
-
-Straight edge visualization
----------------------------
-All plotted edges are the actual straight numerical edges.
