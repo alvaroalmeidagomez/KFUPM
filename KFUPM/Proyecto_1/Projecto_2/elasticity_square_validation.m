@@ -2,7 +2,7 @@ function elasticity_square_validation(mode)
     % Compare a target of 100 vertices with the requested target on the unit square.
     % Call elasticity_square_validation('replot') to reuse saved results.
 
-    root = fullfile(pwd, 'square_validation_results_diagonal_cartesian_m30_m50_jitter5');
+    root = fullfile(pwd, 'square_validation_results_diagonal_cartesian_m30_m50_jitter0');
     families = {'Diagonal', 'Cartesian'};
     folders = {fullfile(root, 'diagonal'), fullfile(root, 'cartesian')};
     redraw = nargin > 0;
@@ -25,7 +25,7 @@ function elasticity_square_validation(mode)
         assert(exist('quadprog', 'file') ~= 0, ...
             'This experiment needs quadprog from Optimization Toolbox.');
         requestedCount = read_vertex_count();
-        jitter = 0.05;
+        jitter = 0;
         oldState = rng;
         restoreState = onCleanup(@() rng(oldState)); %#ok<NASGU>
     end
@@ -86,7 +86,8 @@ function check_pair(a, b, shapeName, requestedCount)
     assert(a.Nrequested == 100 && b.Nrequested == requestedCount && b.N > a.N && ...
         size(a.P, 1) == a.N && size(b.P, 1) == b.N, ...
         'The vertex counts do not match. Run the four meshes again.');
-    assert(a.jitter == 0.05 && a.jitter == b.jitter && isequal(a.sizes, [30 50]) && ...
+    assert(a.jitter == 0 && b.jitter == 0 && isequal(a.P,a.P0) && isequal(b.P,b.P0) && ...
+         isequal(a.sizes, [30 50]) && ...
         isequal(a.noise, [0 5 10]) && a.repeats == 3, ...
         'The saved settings do not match this experiment.');
     check_fields(a, b);
@@ -108,7 +109,7 @@ function result = run_case(shapeName, Nrequested, jitter)
     fprintf('\n%s mesh | N = %d\n', shapeName, Nrequested);
     [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, Nrequested, jitter);
     N = size(P, 1);
-    fprintf('Actual mesh vertex count: %d\n', N);
+    fprintf('Actual uniform mesh vertex count: %d\n', N);
     D = find(P(:, 2) == 0);
     boundary = unique(B(:));
     J = setdiff(boundary, D);
@@ -1434,7 +1435,7 @@ function [solver, predictions, noiseChanges, sizeChanges, summary] = extra_diagn
 end
 
 function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, jitter)
-    % Use a fixed seed for each mesh type so the same input gives the same mesh.
+    % Construct the exact regular mesh without vertex perturbations.
     switch shapeName
         case 'Diagonal'
             [P0, T, n] = diagonal_grid(N);
@@ -1476,23 +1477,13 @@ function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, ji
     shortest = accumarray(E(:), [edgeLengths; edgeLengths], [N, 1], @min);
     assert(all(shortest > 0), 'The mesh has an isolated vertex or an edge of zero length.');
 
-    assert(jitter >= 0 && jitter <= 0.05, 'Invalid mesh geometry setting.');
-    % Reproducible perturbations, independent of the training fields.
-    rng(100 + 100 * strcmp(shapeName, 'Cartesian'), 'twister');
-    theta = 2*pi*rand(N,1);
-    radius = jitter * shortest .* sqrt(rand(N,1));
-    delta = [radius.*cos(theta), radius.*sin(theta)];
-    % Boundary vertices move only tangentially; corners remain fixed.
-    fixedCoordinates = P0 == 0 | P0 == 1;
-    delta(fixedCoordinates) = 0;
-    P = P0 + delta;
-    assert(all(sqrt(sum((P-P0).^2,2)) <= jitter*shortest + 1e-12), ...
-        'Vertex perturbation exceeds the prescribed bound.');
+    assert(jitter == 0, 'Invalid mesh geometry setting.');
+    P = P0;
     X = P(vertex, :);
     direction = X(next, :) - X;
     turn = direction(:,1).*direction(next,2) - direction(:,2).*direction(next,1);
     assert(all(turn > 0), 'Cells must be strictly convex and counterclockwise.');
-    measured = sqrt(sum((P(E(:,1),:) - P(E(:,2),:)).^2,2));
+    measured = edgeLengths;
     assert(all(P(:) >= 0 & P(:) <= 1), 'Vertices outside the unit square.');
 
     boundary = unique(B(:));
@@ -1631,6 +1622,7 @@ function Info = cell_complex_information(P, T, E, B, D, J, free, cellAreas, h, j
         'Unknown boundary weights',       numel(J)
         'Total unknown weights',          N + numel(J)
         'Requested total vertices',       Nrequested
+         'Vertex perturbation (%)',        100 * jitter
         'Median edge length',             typical
         'Maximum edge length',            longest
         'Max boundary edge length',       max(lengths)

@@ -10,7 +10,7 @@ How to run the experiment
        run_elasticity_square_validation
 
 3. Enter a whole number greater than 100. It is a target vertex count.
-   Complete structured grids are used before vertex perturbation.
+   Complete uniform grids are used instead of local refinements.
    Base counts: diagonal 113, Cartesian 100.
    The larger grid is always strictly finer than its base grid.
    Actual counts are printed and recorded in the tables and figures.
@@ -24,8 +24,8 @@ Where to find the results
 
 The program creates two folders in the current working folder.
 
-    square_validation_results_diagonal_cartesian_m30_m50_jitter5/diagonal/
-    square_validation_results_diagonal_cartesian_m30_m50_jitter5/cartesian/
+    square_validation_results_diagonal_cartesian_m30_m50_jitter0/diagonal/
+    square_validation_results_diagonal_cartesian_m30_m50_jitter0/cartesian/
 
 Each folder contains 43 CSV tables, one results.mat file and five figures.
 Each figure has an editable FIG file and a PNG file at 300 dpi. A new run
@@ -90,10 +90,9 @@ The diagonal mesh uses a square lattice rotated by 45 degrees, with
 The Cartesian mesh uses exact regular grid vertices and Delaunay triangles.
 Each square is split into two congruent right isosceles triangles.
 Either diagonal is valid; the choice can depend on MATLAB version.
-Both initial meshes are then perturbed by up to 5% of the shortest
-incident original edge at each vertex. Boundary vertices move tangentially
-and corners stay fixed. Connectivity is unchanged; edges remain straight.
-Delaunay connectivity is computed before perturbation.
+
+Both meshes have zero vertex perturbation: P equals P0 exactly.
+All edges are straight.
 
 The code uses only polygon edges to find the neighbors of each vertex.
 It checks the vertex count, cell orientation, convexity and shared edges.
@@ -103,8 +102,8 @@ How to check mesh refinement
 ----------------------------
 
 The maximum edge length and cell diameter are O(1/sqrt(N)).
-Before perturbation, the diagonal mesh diameter is 1/q and the Cartesian
-grid diameter is sqrt(2)/(nx-1). The actual diameter is recomputed.
+For the diagonal mesh the diameter is 1/q. For the Cartesian
+grid it is sqrt(2)/(nx-1).
 They can increase between two nearby values of N when the layout changes.
 The distance between opposite corners of the whole square stays sqrt(2).
 

@@ -24,7 +24,7 @@ disp('Diagonal and Cartesian Delaunay meshes with target counts 100 and N');
 disp('The bottom side is fixed. The other three sides have prescribed traction.');
 disp('Training fields per fit   30 and 50');
 disp('Test fields               20 (errors on interior vertices only)');
-disp('Vertex perturbation       Up to 5% of shortest incident edge');
+disp('Vertex perturbation       0%');
 disp('Displacement noise        0%, 5% and 10%');
 disp('Repeats                   1 without noise and 3 per positive noise level');
 
