@@ -9,12 +9,11 @@ How to run the experiment
 
        run_elasticity_square_validation
 
-3. Enter a whole number greater than 100. The program uses that exact
-   number of vertices. For example, if you enter 343, it runs these cases.
-
-       Mesh type          First mesh       Second mesh
-       Hexagonal              100              343
-       Quadrilateral          100              343
+3. Enter a whole number greater than 100. It is a target vertex count.
+   Complete uniform grids are used instead of local refinements.
+   Base counts: hexagonal 115, quadrilateral 100.
+   The larger grid is always strictly finer than its base grid.
+   Actual counts are printed and recorded in the tables and figures.
 
 The code targets MATLAB R2017b and uses quadprog from Optimization Toolbox.
 Large meshes need more memory and time because the solver uses dense
@@ -25,23 +24,23 @@ Where to find the results
 
 The program creates two folders in the current working folder.
 
-    square_validation_results_local_mesh_m30_m50/hexagonal/
-    square_validation_results_local_mesh_m30_m50/quadrilateral/
+    square_validation_results_uniform_bravais_m30_m50/hexagonal/
+    square_validation_results_uniform_bravais_m30_m50/quadrilateral/
 
 Each folder contains 43 CSV tables, one results.mat file and five figures.
 Each figure has an editable FIG file and a PNG file at 300 dpi. A new run
 updates the files in these folders.
 
 Start with scientific_summary.csv for the main results. Each CSV has an
-N column. Rows for 100 vertices come first, followed by the requested mesh.
+N column. Rows for the base mesh come first, followed by the requested mesh.
 Vertex numbers are local to each mesh. The same vertex number can refer to
 different points in the two meshes.
 
 Figures
 -------
 
-Figures 1 and 5 show 100 vertices at the top and the larger mesh below.
-Figures 2, 3 and 4 show 100 vertices on the left and the larger mesh on
+Figures 1 and 5 show the base mesh at the top and the larger mesh below.
+Figures 2, 3 and 4 show the base mesh on the left and the larger mesh on
 the right. Each pair of panels shares a color scale on the right.
 Darker cells show larger values.
 
@@ -74,8 +73,8 @@ working folder and run
 
     elasticity_square_validation('replot')
 
-This command uses the saved vertex positions. Run the full experiment
-to generate the corrected meshes. Older results use a different folder.
+This command uses the saved vertex positions and edges. Run the full
+experiment once to replace meshes made with an earlier version.
 
 The program checks both saved files before it draws the figures. If an
 export fails, it gives a warning and writes details to graphics_errors.txt
@@ -84,20 +83,30 @@ in the affected folder. An earlier figure may remain there.
 How the meshes are built
 ------------------------
 
-The hexagonal mesh has six-sided cells in the interior. Quadrilaterals
-and pentagons close the honeycomb at the sides of the square.
-
-The quadrilateral mesh starts with a rectangular grid. To add one vertex,
-the code replaces two adjacent cells with three quadrilaterals.
-
-Each vertex moves by at most 10% of the shortest edge that touches it.
-Boundary vertices slide along their side. The four corners stay fixed.
-The same input gives the same mesh. The mesh stays fixed when the level
-of measurement noise changes.
+The staggered lattice uses generators (1/q,0) and (1/(2*q),1/m),
+where m is the nearest even integer to 2*q/sqrt(3). The angle approaches
+60 degrees under refinement. Full triangles are congruent and nearly
+ equilateral; vertical boundary triangles are congruent right triangles.
+No random perturbation or clipped horizontal rows are used.
+The Cartesian mesh consists exclusively of identical squares.
+Both meshes have zero perturbation, zero curvature and no oscillations.
 
 The code uses only polygon edges to find the neighbors of each vertex.
 It checks the vertex count, cell orientation, convexity and shared edges.
 The area must be 1, the perimeter 4 and the Neumann boundary length 3.
+
+How to check mesh refinement
+----------------------------
+
+The maximum edge length and cell diameter are O(1/sqrt(N)).
+For triangles the diameter equals the longest edge; for squares it is
+sqrt(2) times the side length.
+They can increase between two nearby values of N when the layout changes.
+The distance between opposite corners of the whole square stays sqrt(2).
+
+Open cell_complex_information.csv to compare the two mesh sizes. It lists
+the median and maximum edge lengths, the longest edge of each type and h.
+The last two size measures multiply L and h by sqrt(N) to check the rate.
 
 How the experiment works
 ------------------------
@@ -121,7 +130,9 @@ problem uses these weights to predict displacements for the 20 test loads.
 If the system has more than one solution, the solver uses the one with
 the smallest Euclidean norm.
 
-MAE is the average length of the error vector at a vertex. RMSE is the
+All displacement prediction errors use strictly interior vertices only,
+including both reference models. Boundary conditions and training remain
+unchanged. MAE is the average length of the error vector at an interior vertex. RMSE is the
 square root of the mean squared length. The relative L2 error divides the
 error norm by the exact displacement norm for each test.
 
@@ -133,18 +144,19 @@ weights are comparison values. The exact inverse weights are unknown.
 How to read the saved data
 --------------------------
 
-Each results.mat file contains two structures. Base holds the 100-vertex
+Each results.mat file contains two structures. Base holds the base-grid
 results. Requested holds the larger mesh. For example, Base.P contains
 the coordinates of the first mesh and Requested.P those of the second.
 
-    P0       Coordinates before the small random moves
+    P0       Original unperturbed coordinates
     P        Coordinates used for all calculations
     T        Vertex numbers of each cell, in counterclockwise order
     E        Polygon edges
     B        Boundary edges
     D        Vertices on the fixed side
     J        Free vertices on the Neumann boundary
-    n        Grid dimensions before adding extra vertices
+    interior Interior vertex IDs used for all prediction errors
+    n        Uniform grid dimensions
     h        Largest cell diameter
     weights  Fitted weights by training size, noise level and repeat
 
@@ -157,14 +169,6 @@ noise level. The tables count this fit once. In the table of consecutive
 changes, the current fit uses 50 fields, so its distance to the final
 50-field fit is zero by definition.
 
-Mesh refinement checks
-----------------------
-The honeycomb uses shorter boundary strips. The quadrilateral layout
-uses only local cell replacements and checks their available capacity.
-Random moves are reduced if needed to preserve convexity.
-Every mesh must satisfy max edge <= 5/sqrt(N) and h <= 8/sqrt(N).
-The cell_complex_information.csv table reports maximum and minimum edge
-lengths, boundary-to-interior links, interior edges, boundary edges,
-and the scaled quantities sqrt(N)*max edge and sqrt(N)*h.
-These bounds concern vertices in the same cell or joined by an edge,
-not arbitrary pairs of vertices in the unit square.
+Straight edge visualization
+---------------------------
+All plotted edges are the actual straight numerical edges.

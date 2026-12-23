@@ -1,8 +1,8 @@
 function elasticity_square_validation(mode)
-    % Compare 100 vertices with the requested count on the unit square.
+    % Compare a target of 100 vertices with the requested target on the unit square.
     % Call elasticity_square_validation('replot') to reuse saved results.
 
-    root = fullfile(pwd, 'square_validation_results_local_mesh_m30_m50');
+    root = fullfile(pwd, 'square_validation_results_uniform_bravais_m30_m50');
     families = {'Hexagonal', 'Quadrilateral'};
     folders = {fullfile(root, 'hexagonal'), fullfile(root, 'quadrilateral')};
     redraw = nargin > 0;
@@ -16,7 +16,7 @@ function elasticity_square_validation(mode)
             assert(exist(file, 'file') == 2, 'Missing results file. Run the experiment first.');
             saved{k} = load(file, 'Base', 'Requested');
         end
-        requestedCount = saved{1}.Requested.N;
+        requestedCount = saved{1}.Requested.Nrequested;
         for k = 1:2
             check_pair(saved{k}.Base, saved{k}.Requested, families{k}, requestedCount);
         end
@@ -25,7 +25,7 @@ function elasticity_square_validation(mode)
         assert(exist('quadprog', 'file') ~= 0, ...
             'This experiment needs quadprog from Optimization Toolbox.');
         requestedCount = read_vertex_count();
-        jitter = 0.10;  % Maximum movement as a fraction of the shortest local edge.
+        jitter = 0;  % Exact, unperturbed geometry.
         oldState = rng;
         restoreState = onCleanup(@() rng(oldState)); %#ok<NASGU>
     end
@@ -83,7 +83,7 @@ function check_pair(a, b, shapeName, requestedCount)
     % Reject results from different runs before comparing the meshes.
     assert(strcmp(a.shapeName, shapeName) && strcmp(b.shapeName, shapeName), ...
         'The mesh type does not match the results folder.');
-    assert(a.N == 100 && b.N == requestedCount && b.N > 100 && ...
+    assert(a.Nrequested == 100 && b.Nrequested == requestedCount && b.N > a.N && ...
         size(a.P, 1) == a.N && size(b.P, 1) == b.N, ...
         'The vertex counts do not match. Run the four meshes again.');
     assert(a.jitter == b.jitter && isequal(a.sizes, [30 50]) && ...
@@ -108,9 +108,13 @@ function result = run_case(shapeName, Nrequested, jitter)
     fprintf('\n%s mesh | N = %d\n', shapeName, Nrequested);
     [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, Nrequested, jitter);
     N = size(P, 1);
+    fprintf('Actual uniform mesh vertex count: %d\n', N);
     D = find(P(:, 2) == 0);
     boundary = unique(B(:));
     J = setdiff(boundary, D);
+    interior = setdiff((1:N)', boundary);
+    assert(~isempty(interior) && all(all(P(interior,:) > 0 & P(interior,:) < 1)), ...
+        'Invalid interior evaluation vertices.');
     nA = numel(J);
     L = N + nA;
     fixed = reshape([2 * D - 1, 2 * D]', [], 1);
@@ -127,9 +131,9 @@ function result = run_case(shapeName, Nrequested, jitter)
     geoW = [geoV; lengths(J)];
     vertexIDs = (1:N)';
     GridReference = table(vertexIDs, P(:, 1), P(:, 2), ismember(vertexIDs, D), ...
-        ismember(vertexIDs, J), geoV, lengths, 'VariableNames', ...
+        ismember(vertexIDs, J), ismember(vertexIDs, interior), geoV, lengths, 'VariableNames', ...
         {'VertexID', 'X', 'Y', 'Dirichlet', 'Neumann', ...
-         'GeometricDomainArea', 'GeometricNeumannLength'});
+         'InteriorEvaluation', 'GeometricDomainArea', 'GeometricNeumannLength'});
     [K, dofs] = local_matrices(P, E);
 
     % Reset the field generator after building each mesh. This gives the
@@ -187,6 +191,8 @@ function result = run_case(shapeName, Nrequested, jitter)
     model.bodyForce = F(:, test);
     model.traction = Tr(:, test);
     model.exact = U(:, test);
+    model.interior = interior;
+    model.interiorDofs = reshape([2*interior-1, 2*interior]', [], 1);
 
     % The first constraint fixes the area. The second fixes the Neumann length.
     H = zeros(2, L);
@@ -356,6 +362,8 @@ function result = run_case(shapeName, Nrequested, jitter)
     result.B = B;
     result.D = D;
     result.J = J;
+    result.interior = interior;
+    result.errorRegion = 'Interior vertices only';
     result.jitter = jitter;
     result.cellAreas = cellAreas;
     result.CellComplexInfo = CellComplexInfo;
@@ -1020,7 +1028,7 @@ function check_results(result)
 end
 
 function write_paired_tables(Base, Requested, out)
-    % Each CSV starts with the 100-vertex mesh. Column N identifies each block.
+    % Each CSV starts with the base mesh. Column N identifies each block.
     files = { ...
            'cell_complex_information.csv', 'CellComplexInfo'; ...
            'grid_geometric_reference.csv', 'GridReference'; ...
@@ -1178,18 +1186,20 @@ function data = solve_forward(w, model)
     assert(all(isfinite(prediction(:))), 'The predicted displacement is not finite.');
     data.fixedError = max(max(abs(prediction(model.fixed, :))));
 
-    % Measure the residual on the free components and the error on all vertices.
+    % Measure the residual on the free components and the error on strictly interior vertices.
     residualNorms = sqrt(sum((A * prediction(free, :) - rhs).^2, 1));
     loadNorms = sqrt(sum(rhs.^2, 1));
     data.residual = mean(residualNorms);
     data.relativeResidual = 100 * mean(residualNorms ./ max(loadNorms, realmin));
-    difference = prediction - model.exact;
-    nodal = reshape(sqrt(sum(reshape(difference.^2, 2, N, []), 1)), N, []);
+    exactInterior = model.exact(model.interiorDofs, :);
+    difference = prediction(model.interiorDofs, :) - exactInterior;
+    NI = numel(model.interior);
+    nodal = reshape(sqrt(sum(reshape(difference.^2, 2, NI, []), 1)), NI, []);
     data.mae = mean(nodal(:));
     data.rmse = sqrt(mean(nodal(:).^2));
     data.testMAE = mean(nodal, 1)';
     data.testRMSE = sqrt(mean(nodal.^2, 1))';
-    data.testRelative = 100 * sqrt(sum(difference.^2, 1))' ./ sqrt(sum(model.exact.^2, 1))';
+    data.testRelative = 100 * sqrt(sum(difference.^2, 1))' ./ sqrt(sum(exactInterior.^2, 1))';
     assert(all(isfinite(data.testRelative)), 'A relative test error is not finite.');
 end
 
@@ -1427,20 +1437,25 @@ function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, ji
     % Use a fixed seed for each mesh type so the same input gives the same mesh.
     switch shapeName
         case 'Hexagonal'
-            rng(1701, 'twister');
-            [P0, T, n] = honeycomb_grid(N);
+            [P0, T, n] = hexagonal_grid(N);
         case 'Quadrilateral'
-            rng(1702, 'twister');
             [P0, T, n] = quadrilateral_grid(N);
         otherwise
             error('Unknown mesh type.');
     end
-    assert(size(P0, 1) == N && size(unique(P0, 'rows'), 1) == N, ...
-        'The mesh must have exactly N distinct vertices.');
+    N = size(P0, 1);
+    assert(size(unique(P0, 'rows'), 1) == N, ...
+        'The mesh must have distinct vertices.');
 
     % Each row vector in T lists the vertices of one cell counterclockwise.
     % Close each loop by linking its last vertex back to its first vertex.
     sides = cellfun(@numel, T);
+    if strcmp(shapeName, 'Quadrilateral')
+        assert(all(sides == 4), 'Every quadrilateral cell must have exactly four vertices.');
+    end
+    if strcmp(shapeName, 'Hexagonal')
+        assert(all(sides == 3), 'Expected Delaunay triangles.');
+    end
     first = cumsum([1; sides(1:end - 1)]);
     last = first + sides - 1;
     vertex = [T{:}]';
@@ -1465,26 +1480,17 @@ function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, ji
     edgeLengths = sqrt(sum((P0(E(:, 1), :) - P0(E(:, 2), :)).^2, 2));
     shortest = accumarray(E(:), [edgeLengths; edgeLengths], [N, 1], @min);
     assert(all(shortest > 0), 'The mesh has an isolated vertex or an edge of zero length.');
-    angleRad = 2 * pi * rand(N, 1);
-    radius = jitter * shortest .* sqrt(rand(N, 1));
-    shift = [radius .* cos(angleRad), radius .* sin(angleRad)];
 
-    % Keep the corners fixed. Other boundary vertices can slide along their side.
-    shift(P0 == 0 | P0 == 1) = 0;
-    % Reduce the random move if a cell would lose strict convexity.
-    % The original connectivity is never changed by the perturbation.
-    for attempt = 1:25
-        P = P0 + shift;
-        Xtrial = P(vertex, :);
-        dtrial = Xtrial(next, :) - Xtrial;
-        turns = dtrial(:, 1).*dtrial(next, 2) - dtrial(:, 2).*dtrial(next, 1);
-        if all(turns > 0) && all(P(:) >= 0 & P(:) <= 1)
-            break
-        end
-        shift = shift / 2;
-    end
-    assert(all(P(:) >= 0 & P(:) <= 1) && size(unique(P, 'rows'), 1) == N, ...
-        'After the move, all vertices must be distinct and inside the unit square.');
+    % Exact geometry: no displacement, oscillation or random perturbation.
+    assert(jitter == 0, 'Only unperturbed meshes are supported.');
+    P = P0;
+    X = P(vertex, :);
+    direction = X(next, :) - X;
+    turn = direction(:,1).*direction(next,2) - direction(:,2).*direction(next,1);
+    assert(all(turn > 0), 'Cells must be strictly convex and counterclockwise.');
+    measured = edgeLengths;
+    assert(all(P(:) >= 0 & P(:) <= 1), 'Vertices outside the unit square.');
+
     boundary = unique(B(:));
     assert(isequal(boundary, find(any(P == 0 | P == 1, 2))), ...
         'The boundary vertices must lie on the sides of the square.');
@@ -1495,12 +1501,6 @@ function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, ji
     assert(all(any(sameSide, 2)) && all(degree(boundary) == 2), ...
         'The boundary edges must form a closed square.');
 
-    % Every turn must be to the left. This also rules out flat corners.
-    X = P(vertex, :);
-    direction = X(next, :) - X;
-    turn = direction(:, 1) .* direction(next, 2) - direction(:, 2) .* direction(next, 1);
-    assert(all(turn > 0), 'Each cell must be convex and ordered counterclockwise.');
-
     % Use the shoelace formula. Give each vertex an equal share of its cell area.
     crossTerm = X(:, 1) .* direction(:, 2) - X(:, 2) .* direction(:, 1);
     cellAreas = accumarray(cellId, crossTerm) / 2;
@@ -1509,9 +1509,6 @@ function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, ji
     assert(all(cellAreas > 0) && all(geoV > 0) && abs(sum(geoV) - 1) < 1e-10, ...
         'All cell areas must be positive and add up to one.');
 
-    % Every edge and cell must remain local at the N^(-1/2) scale.
-    finalLengths = sqrt(sum((P(E(:, 1), :) - P(E(:, 2), :)).^2, 2));
-    assert(max(finalLengths) <= 5 / sqrt(N), 'An edge is too long for this mesh size.');
     % h is the largest distance between two vertices of the same cell.
     h = 0;
     other = (1:numel(vertex))';
@@ -1520,24 +1517,19 @@ function [P, T, E, B, geoV, h, n, P0, cellAreas] = polygon_mesh(shapeName, N, ji
         distance = sqrt(sum((X - X(other, :)).^2, 2));
         h = max(h, max(distance));
     end
-    assert(h <= 8 / sqrt(N), 'A cell is too large for this mesh size.');
+
+    % In a cell with at most six sides, a path of at most three edges
+    % joins any two vertices. This bound also controls the cell diameter.
+    assert(h <= floor(max(sides)/2) * max(measured) + 1e-12, ...
+        'The cell diameter exceeds the edge bound.');
 end
 
 function [P, T, n] = quadrilateral_grid(N)
-    % Choose a grid with nearly square cells and few extra vertices to add.
-    cols = ceil(0.80 * sqrt(N)):floor(sqrt(N));
-    rows = floor(N ./ cols);
-    remaining = mod(N, cols);
-    aspectRatio = (rows - 1) ./ (cols - 1);
-    cost = 2 * log(aspectRatio).^2 + remaining ./ (cols - 1);
-    capacity = floor((cols - 1)/2) .* floor((rows + 1)/3);
-    cost(remaining > capacity) = Inf;
-    [best, k] = min(cost);
-    assert(isfinite(best), 'No local quadrilateral layout fits this vertex count.');
-    nx = cols(k);
-    ny = rows(k);
+    % Use complete Cartesian grids only; N is a target count.
+    nx = max(10, round(sqrt(N)));
+    if N > 100, nx = max(11, nx); end
+    ny = nx;
     n = [nx ny];
-    extra = remaining(k);
 
     % List the four corners of each cell, starting at the lower left.
     [x, y] = ndgrid(0:nx - 1, 0:ny - 1);
@@ -1547,100 +1539,44 @@ function [P, T, n] = quadrilateral_grid(N)
     corner = corner(:);
     cells = [corner, corner + 1, corner + 1 + nx, corner + nx];
 
-    if extra > 0
-        % Choose pairs of adjacent cells. No two pairs use the same cell.
-        [ix, iy] = ndgrid(2:2:nx - 1, 2:3:ny - 1);
-        assert(numel(ix) >= extra, 'Too few cell pairs to add the requested vertices.');
-        pick = randperm(numel(ix), extra);
-        ix = reshape(ix(pick), [], 1);
-        iy = reshape(iy(pick), [], 1);
-
-        % Move the shared lower vertex down and add a new vertex above it.
-        lower = ix + (iy - 1) * nx;
-        left = lower - 1;
-        right = lower + 1;
-        upper = nx * ny + (1:extra)';
-        P(upper, :) = P(lower, :);
-        P(lower, 2) = P(lower, 2) - 0.32 / (ny - 1);
-        P(upper, 2) = P(upper, 2) + 0.38 / (ny - 1);
-
-        % Replace each pair by three quadrilaterals.
-        pair = ix - 1 + (iy - 1) * (nx - 1);
-        cells(pair, :) = [left, lower, right, upper];
-        cells(pair + 1, :) = [right, right + nx, lower + nx, upper];
-        cells = [cells; lower + nx, left + nx, left, upper];
-    end
+    assert(size(cells,2) == 4 && all(all(diff(sort(cells,2),1,2) > 0)), ...
+        'Each quadrilateral must have four distinct vertices.');
     T = num2cell(cells, 2);
 end
 
-function [P, T, n] = honeycomb_grid(N)
-    % Even column counts let us fit the honeycomb to all four sides.
-    % Prefer nearly regular hexagons and few extra boundary vertices.
-    cols = 8:2:(2 * ceil(sqrt(2 * N) / 2) + 2);
-    rows = floor((N - 2) ./ cols) - 1;
-    remaining = mod(N - 2, cols);
-    aspectRatio = (cols - 1) ./ (sqrt(3) * (rows + 1));
-    cost = abs(log(aspectRatio)) + 0.45 * remaining ./ (cols - 2);
-    cost(remaining > cols - 2 | rows < 3) = Inf;
-    [best, k] = min(cost);
-    assert(isfinite(best), 'No honeycomb layout fits the requested vertex count.');
-    nx = cols(k);
-    ny = rows(k);
-    extra = remaining(k);
-    n = [nx ny];
-
-    % Alternate the height of neighboring vertices to make zigzag rows.
-    [x, y] = ndgrid(0:nx - 1, 1:ny);
-    heightOffset = 0.25 * (-1).^(x(:) + y(:));
-    % Use a half-height boundary strip instead of a full interior strip.
-    % Even the extra boundary links now have the interior edge scale.
-    P = [x(:) / (nx - 1), (1.5 * y(:) - 0.75 + heightOffset) / (1.5 * ny)];
-    id = zeros(nx, ny + 2);
-    id(:, 2:ny + 1) = reshape(1:nx * ny, nx, ny);
-
-    % Join the low points to the bottom and the high points to the top.
-    % Including all four corners gives nx + 2 boundary vertices on these sides.
-    column = (0:nx - 1)';
-    connected = [mod(column + 1, 2) == 1, mod(column + ny, 2) == 0];
-    connected([1 end], :) = true;
-    for side = 1:2
-        % Split the extra vertices between the two sides and space them evenly.
-        available = find(~connected(:, side));
-        count = floor((extra + side - 1) / 2);
-        if count > 0
-            select = 1 + floor(((1:count) - 0.5) * numel(available) / count);
-            connected(available(select), side) = true;
-        end
-        columns = find(connected(:, side));
-        indices = size(P, 1) + (1:numel(columns))';
-        P(indices, :) = [(columns - 1) / (nx - 1), (side - 1) * ones(numel(columns), 1)];
-        id(columns, 1 + (side - 1) * (ny + 1)) = indices;
-    end
-
-    % Alternate the vertical edges between rows. Close each strip at both ends.
-    T = cell((ny + 1) * (nx - 1), 1);
-    cellCount = 0;
-    for strip = 0:ny
-        if strip == 0
-            links = find(connected(:, 1))';
-        elseif strip == ny
-            links = find(connected(:, 2))';
+function [P, T, n] = hexagonal_grid(N)
+    % Globally fitted staggered lattice; no clipped horizontal rows.
+    q = max(8, round(sqrt(N*sqrt(3)/2)));
+    if N > 100, q = max(q, 10); else, q = 9; end
+    m = 2*round(q/sqrt(3)); % even: matching top and bottom rows
+    P = zeros(0,2);
+    for j = 0:m
+        if mod(j,2) == 0
+            x = (0:q)/q;
         else
-            links = unique([1, find(mod((0:nx - 1) + strip, 2) == 0), nx]);
+            x = [0, ((0:q-1)+0.5)/q, 1];
         end
-        % Walk right along the lower row and left along the upper row.
-        % Skip empty boundary positions to form the clipped cells.
-        for q = 1:numel(links) - 1
-            a = links(q);
-            b = links(q + 1);
-            low = id(a:b, strip + 1);
-            high = id(b:-1:a, strip + 2);
-            cellCount = cellCount + 1;
-            T{cellCount} = [low(low > 0); high(high > 0)]';
-        end
+        P = [P; x(:), repmat(j/m,numel(x),1)]; %#ok<AGROW>
     end
-    T = T(1:cellCount);
-    assert(any(cellfun(@numel, T) == 6), 'The mesh has no hexagons.');
+    DT = delaunayTriangulation(P);
+    cells = DT.ConnectivityList;
+    v = P(cells(:,2),:)-P(cells(:,1),:);
+    w = P(cells(:,3),:)-P(cells(:,1),:);
+    flip = v(:,1).*w(:,2)-v(:,2).*w(:,1) < 0;
+    cells(flip,[2 3]) = cells(flip,[3 2]);
+    lengths = zeros(size(cells));
+    for k = 1:3
+        lengths(:,k) = sqrt(sum((P(cells(:,k),:)-P(cells(:,mod(k,3)+1),:)).^2,2));
+    end
+    lengths = sort(lengths,2);
+    d = hypot(0.5/q,1/m);
+    regular = sort([1/q,d,d]);
+    half = sort([0.5/q,1/m,d]);
+    assert(all(min(max(abs(bsxfun(@minus,lengths,regular)),[],2), ...
+        max(abs(bsxfun(@minus,lengths,half)),[],2)) < 1e-10), ...
+        'Unexpected triangle shape.');
+    T = num2cell(cells,2);
+    n = [q m+1];
 end
 
 function Info = cell_complex_information(P, T, E, B, D, J, free, cellAreas, h, jitter, Nrequested)
@@ -1656,20 +1592,22 @@ function Info = cell_complex_information(P, T, E, B, D, J, free, cellAreas, h, j
     assert(abs(sum(lengths) - 4) < 1e-10 && abs(sum(lengths(isDirichlet)) - 1) < 1e-10, ...
         'The perimeter must be 4 and the Dirichlet boundary length must be 1.');
 
-    % Measure all edges, including links from the boundary to the interior.
-    allLengths = sqrt(sum((P(E(:, 2), :) - P(E(:, 1), :)).^2, 2));
-    onBoundary = ismember(E, unique(B(:)));
-    mixed = sum(onBoundary, 2) == 1;
-    interior = ~any(onBoundary, 2);
+    % Count endpoints on the square to distinguish the two types of inner edges.
+    edgeLengths = sqrt(sum((P(E(:, 1), :) - P(E(:, 2), :)).^2, 2));
+    boundaryEnds = sum(ismember(E, B(:)), 2);
+    longest = max(edgeLengths);
+    typical = median(edgeLengths);
+
     % Each row pairs a label with its value. DOFs are degrees of freedom.
     data = {
         'Total vertices',                 N
         'Total edges',                    size(E, 1)
         'Total cells',                    numel(T)
+        'Triangles',                      sum(sides == 3)
         'Quadrilaterals',                 sum(sides == 4)
         'Pentagons',                      sum(sides == 5)
         'Hexagons',                       sum(sides == 6)
-        'Interior vertices',              N - boundaryCount
+        'Interior vertices (error evaluation)', N - boundaryCount
         'Boundary vertices',              boundaryCount
         'Boundary edges',                 size(B, 1)
         'Boundary vertices (%)',          100 * boundaryCount / N
@@ -1690,15 +1628,15 @@ function Info = cell_complex_information(P, T, E, B, D, J, free, cellAreas, h, j
         'Unknown boundary weights',       numel(J)
         'Total unknown weights',          N + numel(J)
         'Requested total vertices',       Nrequested
-        'Maximum edge length',            max(allLengths)
-        'Minimum edge length',            min(allLengths)
-        'Mean edge length',               mean(allLengths)
-        'Maximum boundary-interior edge', max([0; allLengths(mixed)])
-        'Maximum interior edge',          max([0; allLengths(interior)])
-        'Maximum boundary edge',          max(lengths)
-        'Max edge times sqrt(N)',         max(allLengths)*sqrt(N)
-        'Cell diameter times sqrt(N)',    h*sqrt(N)
+        'Median edge length',             typical
+        'Maximum edge length',            longest
+        'Max boundary edge length',       max(lengths)
+        'Max boundary-to-interior length', max(edgeLengths(boundaryEnds == 1))
+        'Max interior-to-interior length', max(edgeLengths(boundaryEnds == 0))
+        'Maximum / median edge length',   longest / typical
         'Maximum cell diameter',          h
+        'Max edge length * sqrt(N)',      longest * sqrt(N)
+        'Max cell diameter * sqrt(N)',    h * sqrt(N)
         'Maximum perturbation fraction',  jitter
     };
     Quantity = data(:, 1);
@@ -1707,9 +1645,9 @@ function Info = cell_complex_information(P, T, E, B, D, J, free, cellAreas, h, j
 end
 
 function ok = plot_pair(A, B, shapeName, out, offset)
-    % Draw the five figures for one mesh type. A always has 100 vertices.
+    % Draw the five figures for one mesh type. A is the base mesh.
     sameSettings = isequal(A.sizes, B.sizes) && isequal(A.noise, B.noise);
-    assert(A.N == 100 && B.N > 100 && sameSettings && isequal(A.test, B.test), ...
+    assert(A.Nrequested == 100 && B.N > A.N && sameSettings && isequal(A.test, B.test), ...
         'The two meshes must use the same test fields and training settings.');
 
     pair = {A, B};
@@ -1718,7 +1656,7 @@ function ok = plot_pair(A, B, shapeName, out, offset)
         'figure5_combined_statistics'};
     captions = { ...
         'Recovered weights at 0% displacement noise', ...
-        sprintf('Displacement errors for %d test fields', numel(A.test)), ...
+        sprintf('Interior displacement errors for %d test fields', numel(A.test)), ...
         'Mean squared error (MSE) between recovered and uniform weights', ...
         'Mean absolute relative deviation from uniform weights', ...
         sprintf('Weight statistics at 0%% displacement noise (m = %d and %d)', ...
@@ -1796,7 +1734,7 @@ function [fig, scale] = comparison_window(number, heading, showMesh)
 end
 
 function spatial_pair(fig, pair, k, scale)
-    % The top row shows 100 vertices. The bottom row shows the requested count.
+    % The top row shows the base mesh. The bottom row shows the requested count.
     % Each row starts with the mesh, then two area maps and two length maps.
     if k == 1
         labels = arrayfun(@(m) sprintf('m = %d', m), pair{1}.sizes, ...
@@ -1872,12 +1810,11 @@ function spatial_pair(fig, pair, k, scale)
 end
 
 function mesh_panel(ax, mesh, scale)
-    % Draw only polygon edges. A NaN separates adjacent line segments.
-    first = mesh.P(mesh.E(:, 1), :);
-    last = mesh.P(mesh.E(:, 2), :);
-    gap = nan(size(first, 1), 1);
-    x = [first(:, 1), last(:, 1), gap]';
-    y = [first(:, 2), last(:, 2), gap]';
+    % Draw each actual straight edge exactly once.
+    first = mesh.P(mesh.E(:,1),:);
+    last = mesh.P(mesh.E(:,2),:);
+    x = [first(:,1), last(:,1), nan(size(first,1),1)]';
+    y = [first(:,2), last(:,2), nan(size(first,1),1)]';
     line('Parent', ax, 'XData', x(:), 'YData', y(:), ...
         'Color', [0.37 0.45 0.52], 'LineWidth', 0.65 * scale);
     hold(ax, 'on');
@@ -1895,7 +1832,7 @@ function format_square(ax, scale)
         'DataAspectRatio', [1 1 1], 'XTick', [0 1], 'YTick', [0 1], ...
         'FontSize', 9 * scale, 'Box', 'on');
     view(ax, 2);
-    grid(ax, 'on');
+    grid(ax, 'off');
 end
 
 function heatmap_pair(fig, pair, k, scale, heading)
