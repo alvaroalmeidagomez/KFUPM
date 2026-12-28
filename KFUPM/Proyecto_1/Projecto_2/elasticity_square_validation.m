@@ -1751,23 +1751,8 @@ function plot_displacements(fig,pair,F,index,scale)
     label(bg,1291,192,'|u|',12*scale,ink,'center','bold');
     color_key(fig,[0.923 0.413 0.014 0.379],top,true,scale,shift);
 
-    % Profiles show the two signed components, even for a small FE error.
-    % Single selected experiment: nodal MAE and relative L2 error.
-    % These are not averages over the 20 tests; each MAE is averaged over
-    % the interior vertices of the displayed mesh.
-    for level = 1:2
-        G = pair{level};
-        valuesMAE = [G.FEM.testMAE(index), ...
-            G.testMAE(index,1,1,1),G.testMAE(index,2,1,1)];
-        valuesMRE = [G.FEM.testRelativePercent(index), ...
-            G.testRelativePercent(index,1,1,1),G.testRelativePercent(index,2,1,1)];
-        txt = sprintf(['N=%d  |  FEM: MAE %.3e, MRE %.3f%%  |  ' ...
-            'm=30: MAE %.3e, MRE %.3f%%  |  ' ...
-            'm=50: MAE %.3e, MRE %.3f%%'], ...
-            G.N,valuesMAE(1),valuesMRE(1),valuesMAE(2),valuesMRE(2), ...
-            valuesMAE(3),valuesMRE(3));
-        label(bg,55,675+21*(level-1),txt,9.6*scale,ink,'left','normal');
-    end
+    % Selected-test errors remain available in CSV tables and Figure 6.
+    % Keep Figure 5 free of numerical error labels to avoid overlap.
     rule(bg,[55 1325],[719 719],[0.77 0.83 0.85],0.9);
     label(bg,55,752,'Profiles at y = 0.5',13.5*scale,ink,'left','bold');
     colors = [0.055 0.13 0.22;0.86 0.33 0.10;0.00 0.46 0.51;0.47 0.27 0.65];
