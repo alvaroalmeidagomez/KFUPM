@@ -6,6 +6,8 @@ function Results = elasticity_square_validation(N, opts)
 %   elasticity_square_validation('replot',struct('testIndex',7));
 %   elasticity_square_validation('selftest');    % mesh and FE verification
 % The two models use identical vertices, cells, material and physical loads.
+% Main output: Folder_2/main_results.csv and four Figure 5 comparisons.
+% The full numerical tables go to Folder_2/appendix and paper_update.zip.
 % Rows of R.mesh correspond to four families; columns are base and refined meshes.
 % Uniform mode preserves repeated patterns and may exceed requested counts.
 %
@@ -20,9 +22,11 @@ function Results = elasticity_square_validation(N, opts)
     restoreState = onCleanup(@() rng(oldState)); %#ok<NASGU>
     families = {'Diagonal','Cartesian','Hexagonal','Circular'};
     root = opts.outputDir;
+    extra = fullfile(root,'appendix');
     file = fullfile(root,'results.mat');
 
     if ischar(N) && strcmpi(N,'selftest')
+        verify_correlations();
         verify_fem(families);
         Results = true;
         return
@@ -35,9 +39,9 @@ function Results = elasticity_square_validation(N, opts)
             'Invalid results file.');
         if isempty(opts.testIndex), opts.testIndex = Results.testIndex; end
         Results.testIndex = opts.testIndex;
-        Results.summary = summary_data(Results);
-        write_tables(Results.summary,root);
-        write_pointwise_tables(Results,root);
+        for k=1:numel(Results.mesh)
+            Results.mesh{k}=restore_correlations(Results.mesh{k},Results.fields);
+        end
     else
         if isempty(N), N = read_vertex_count(); end
         validateattributes(N,{'numeric'},{'real','scalar','finite','integer','>',100,'<',flintmax});
@@ -65,12 +69,22 @@ function Results = elasticity_square_validation(N, opts)
             assert(Results.mesh{k,2}.N > Results.mesh{k,1}.N, ...
                 'The requested vertex count must exceed the base count.');
         end
-        if ~exist(root,'dir'), mkdir(root); end
-        Results.summary = summary_data(Results);
-        save(file,'Results','-v7');
-        write_tables(Results.summary,root);
-        write_pointwise_tables(Results,root);
     end
+    if ~exist(root,'dir'), mkdir(root); end
+    if ~exist(extra,'dir'), mkdir(extra); end
+    Results.summary = summary_data(Results);
+    Results.correlationColumns = {'PearsonX','PearsonY','MeanXY','PearsonMagnitude'};
+    write_tables(Results.summary,extra);
+    Results.main = write_statistics(Results,root,extra);
+    % Save the full numerical solution before exporting the figures.
+    if ~ischar(N)
+        tmp = [tempname(root) '.mat'];
+        save(tmp,'Results','-v7');
+        movefile(tmp,file,'f');
+    end
+    print_main(Results.main,Results.testIndex);
+    save_review_bundle(Results,root,extra);
+    write_pointwise_tables(Results,extra);
     if opts.makeFigures
         plot_results(Results,opts);
     end
@@ -78,7 +92,7 @@ end
 
 function opts = settings(opts)
     defaults = struct('meshMode','uniform','testIndex',[], ...
-        'outputDir',fullfile(pwd,'square_fem_results'), ...
+        'outputDir',fullfile(pwd,'Folder_2'), ...
         'makeFigures',true,'showFigures',true,'saveFig',true,'dpi',300);
     assert(isstruct(opts) && isscalar(opts),'Options must be a scalar structure.');
     keys = fieldnames(opts);
@@ -150,6 +164,7 @@ function G = run_case(G,F)
     G.exact = U(:,idx);
     G.FEM.U = solve_fem(G,F.ex,F.coeff(:,:,F.test));
     [a,b] = errors_on_interior(G,G.FEM.U);
+    G.FEM.testCorrelation = field_correlations(G,G.FEM.U);
     G.FEM.testMAE = a;
     G.FEM.testRelativePercent = b;
     G.FEM.MAE = mean(a);
@@ -175,6 +190,8 @@ function G = run_case(G,F)
     % A missing entry means that the repeat was not run (zero noise).
     dims = [numel(F.sizes),numel(F.noise),max(F.repeats)];
     G.weights = nan([L dims]);
+    % Indices are load, correlation metric, training size, noise and repeat.
+    G.testCorrelation = nan([nt 4 dims]);
     G.testMAE = nan([nt dims]);
     G.testRelativePercent = nan([nt dims]);
     G.proposedU = zeros(2*N,nt,numel(F.sizes));
@@ -201,6 +218,7 @@ function G = run_case(G,F)
                 pred = solve_discrete(op,G,w,force(:,idx),tr(:,idx));
                 [a,b] = errors_on_interior(G,pred);
                 G.weights(:,i,p,r) = w;
+                G.testCorrelation(:,:,i,p,r) = field_correlations(G,pred);
                 G.testMAE(:,i,p,r) = a;
                 G.testRelativePercent(:,i,p,r) = b;
                 if p==1
@@ -975,76 +993,50 @@ end
 
 
 function validate_embedded_edges(P,E)
-    % Verify that the combinatorial edges form a planar straight-line graph.
-    % Bounding-box filtering avoids testing distant edge pairs.
+    % Spatial bins avoid a quadratic scan on the 50,000-vertex meshes.
+    % Each padded edge box meets at most two bins along either axis.
     tol = 1e-11;
-    a = P(E(:,1),:); b = P(E(:,2),:);
-    lo = min(a,b); hi = max(a,b);
-    for i = 1:size(E,1)
-        candidates = find(lo(:,1)<=hi(i,1)+tol & hi(:,1)>=lo(i,1)-tol & ...
-            lo(:,2)<=hi(i,2)+tol & hi(:,2)>=lo(i,2)-tol);
-        candidates = candidates(candidates>i);
-        if isempty(candidates), continue; end
-        % Shared endpoints are permitted, but shared collinear portions are not.
-        for jj = 1:numel(candidates)
-            j = candidates(jj);
-            common = intersect(E(i,:),E(j,:));
-            if numel(common)==2
-                error('Duplicate geometric edge detected.');
-            end
-            if segments_intersect(a(i,:),b(i,:),a(j,:),b(j,:),tol)
-                if isempty(common)
-                    error('Edges %d and %d cross or overlap.',i,j);
-                end
-                % A common endpoint alone is valid; an overlap is not.
-                v = P(common,:);
-                other1 = P(setdiff(E(i,:),common),:);
-                other2 = P(setdiff(E(j,:),common),:);
-                d1 = other1-v; d2 = other2-v;
-                crossValue = d1(1)*d2(2)-d1(2)*d2(1);
-                if abs(crossValue)<=tol && dot(d1,d2)>0
-                    error('Two edges overlap along a shared ray.');
-                end
-            end
-        end
-    end
-    % No vertex may lie strictly inside another edge (hanging node).
-    for i = 1:size(E,1)
-        candidates = find(P(:,1)>=lo(i,1)-tol & P(:,1)<=hi(i,1)+tol & ...
-            P(:,2)>=lo(i,2)-tol & P(:,2)<=hi(i,2)+tol);
-        candidates = setdiff(candidates,E(i,:));
-        if isempty(candidates), continue; end
-        d = b(i,:)-a(i,:);
-        v = bsxfun(@minus,P(candidates,:),a(i,:));
-        t = (v*d')/(d*d');
-        crossValue = v(:,1)*d(2)-v(:,2)*d(1);
-        if any(t>tol & t<1-tol & abs(crossValue)<=tol*norm(d))
-            error('A vertex lies in the interior of an edge.');
-        end
+    a=P(E(:,1),:); b=P(E(:,2),:);
+    lo=min(a,b)-tol; hi=max(a,b)+tol;
+    n=size(E,1);
+    step=max(max(hi-lo))*(1+1e-10);
+    l=floor(lo/step); h=floor(hi/step);
+    assert(all(all(h-l<=1)),'Invalid geometry bins.');
+    w=max(h(:,1))-min(l(:,1))+1;
+    bins=[l(:,1)+w*l(:,2), l(:,1)+w*h(:,2), ...
+          h(:,1)+w*l(:,2), h(:,1)+w*h(:,2)];
+    [~,~,key]=unique(bins(:));
+    B=spones(sparse(key,repmat((1:n)',4,1),ones(4*n,1)));
+    % All vertices are incident to edges. A hanging vertex therefore
+    % appears as an endpoint of at least one of the candidate edges.
+    for block=1:4096:n
+        last=min(n,block+4095);
+        [i,j]=find(B'*B(:,block:last));
+        j=j+block-1;
+        take=i<j & all(lo(i,:)<=hi(j,:) & lo(j,:)<=hi(i,:),2);
+        i=i(take); j=j(take);
+        if isempty(i), continue; end
+        A=a(i,:); C=a(j,:); D=b(j,:); H=b(i,:);
+        ab=H-A; cd=D-C;
+        p=cross_rows(ab,C-A); q=cross_rows(ab,D-A);
+        r=cross_rows(cd,A-C); s=cross_rows(cd,H-C);
+        hit=((p>tol & q< -tol) | (p< -tol & q>tol)) & ...
+            ((r>tol & s< -tol) | (r< -tol & s>tol));
+        assert(~any(hit),'Two mesh edges cross.');
+        on = open_segment(ab,C-A,p,tol) | open_segment(ab,D-A,q,tol) | ...
+             open_segment(cd,A-C,r,tol) | open_segment(cd,H-C,s,tol);
+        assert(~any(on),'Hanging vertex or overlapping mesh edges.');
     end
 end
 
-function hit = segments_intersect(a,b,c,d,tol)
-    ab = b-a; cd = d-c;
-    ac = c-a; ad = d-a;
-    ca = a-c; cb = b-c;
-    p = ab(1)*ac(2)-ab(2)*ac(1);
-    q = ab(1)*ad(2)-ab(2)*ad(1);
-    r = cd(1)*ca(2)-cd(2)*ca(1);
-    t = cd(1)*cb(2)-cd(2)*cb(1);
-    hit = ((p>tol && q< -tol) || (p< -tol && q>tol)) && ...
-          ((r>tol && t< -tol) || (r< -tol && t>tol));
-    if hit, return; end
-    % Detect collinear overlap, including endpoints lying on an open edge.
-    hit = point_on_segment(c,a,b,tol) || point_on_segment(d,a,b,tol) || ...
-          point_on_segment(a,c,d,tol) || point_on_segment(b,c,d,tol);
+function z = cross_rows(a,b)
+    z = a(:,1).*b(:,2)-a(:,2).*b(:,1);
 end
 
-function yes = point_on_segment(p,a,b,tol)
-    d = b-a; v = p-a;
-    crossValue = d(1)*v(2)-d(2)*v(1);
-    t = dot(v,d)/dot(d,d);
-    yes = abs(crossValue)<=tol*norm(d) && t>=-tol && t<=1+tol;
+function inside = open_segment(d,v,c,tol)
+    len2 = sum(d.*d,2);
+    t = sum(v.*d,2)./len2;
+    inside = abs(c)<=tol*sqrt(len2) & t>tol & t<1-tol;
 end
 
 function verify_fem(families)
@@ -1130,7 +1122,7 @@ function S = summary_data(R)
 end
 
 function write_tables(S,root)
-    % Export three ensemble tables and two selected-test tables.
+    % Preserve all five original CSV tables in the appendix directory.
     one_table(root,'mesh_properties.csv','Mesh properties',S.families, ...
         S.meshHeaders,S.properties,8);
     one_table(root,'mean_absolute_error.csv','Mean absolute displacement error', ...
@@ -1186,37 +1178,290 @@ function write_pointwise_tables(R,root)
     end
 end
 
-function one_table(root,name,heading,families,headers,values,nInteger)
-    fid = fopen(fullfile(root,name),'wt');
-    assert(fid>=0,'Unable to open %s for writing.',name);
-    cleanup = onCleanup(@() fclose(fid)); %#ok<NASGU>
-    fprintf(1,'\n%s\n%-11s',heading,'Family');
-    fprintf(fid,'Family');
-    width = zeros(1,numel(headers));
-    for c = 1:numel(headers)
-        if c<=nInteger
-            width(c) = max(numel(headers{c})+2,7);
-        else
-            width(c) = 13;
-        end
-        fprintf(1,['%' num2str(width(c)) 's'],headers{c});
-        fprintf(fid,',%s',headers{c});
+function one_table(root,name,heading,families,headers,values,nInteger) %#ok<INUSD>
+    % Archive the full comparison silently. The paper summary is printed once.
+    [fid,guard] = csv_open(fullfile(root,name),['Family,' strjoin(headers,',')]); %#ok<NASGU>
+    for j=1:size(values,1)
+        csv_values(fid,families{j},values(j,:));
     end
-    fprintf(1,'\n');
-    fprintf(fid,'\n');
-    for j = 1:size(values,1)
-        fprintf(1,'%-11s',families{j});
-        fprintf(fid,'%s',families{j});
-        for c = 1:numel(headers)
-            if c<=nInteger
-                fprintf(1,['%' num2str(width(c)) 'd'],values(j,c));
-            else
-                fprintf(1,'%13.5e',values(j,c));
+end
+
+function C = field_correlations(G,U)
+    % One row per load. Only original, strictly interior vertices are used.
+    v = G.interior(:);
+    C = component_correlations(G.exact(2*v-1,:),G.exact(2*v,:), ...
+                               U(2*v-1,:),U(2*v,:));
+end
+
+function C = component_correlations(x,y,u,v)
+    % The two signed components have equal weight. Magnitude is separate.
+    cx = pearson_columns(x,u);
+    cy = pearson_columns(y,v);
+    cm = pearson_columns(hypot(x,y),hypot(u,v));
+    C = [cx cy (cx+cy)/2 cm];
+end
+
+function rho = pearson_columns(a,b)
+    % Pair the same vertices. A constant component has no correlation.
+    assert(isequal(size(a),size(b)) && all(isfinite(a(:))) && all(isfinite(b(:))), ...
+        'Correlation inputs must have equal size and finite entries.');
+    rho = nan(size(a,2),1);
+    if size(a,1)<2, return; end
+    % Rescaling before centering prevents overflow and preserves the sign.
+    sa = max(abs(a),[],1); sb = max(abs(b),[],1);
+    sa(sa==0) = 1; sb(sb==0) = 1;
+    a = bsxfun(@rdivide,a,sa); b = bsxfun(@rdivide,b,sb);
+    a = bsxfun(@minus,a,mean(a,1)); b = bsxfun(@minus,b,mean(b,1));
+    na = sqrt(sum(a.^2,1)); nb = sqrt(sum(b.^2,1));
+    tol = 100*eps*sqrt(size(a,1));
+    ok = na>tol & nb>tol;
+    if any(ok)
+        x = bsxfun(@rdivide,a(:,ok),na(ok));
+        y = bsxfun(@rdivide,b(:,ok),nb(ok));
+        % The squared distance is accurate for correlations close to one.
+        r = 1-0.5*sum((x-y).^2,1);
+        rho(ok) = max(-1,min(1,r(:)));
+    end
+end
+
+function G = restore_correlations(G,F)
+    % Upgrade a saved run made before the correlation outputs were added.
+    % Reuse the saved weights for any noisy fields not stored in results.mat.
+    if isfield(G,'testCorrelation') && isfield(G.FEM,'testCorrelation'), return; end
+    assert(isfield(G,'weights') && isfield(G,'proposedU') && isfield(G.FEM,'U'), ...
+        'This saved run is incomplete. Run the experiment again.');
+    G.FEM.testCorrelation = field_correlations(G,G.FEM.U);
+    G.testCorrelation = nan(numel(G.test),4,numel(G.sizes),numel(G.noise),max(G.repeats));
+    op = vertex_operator(G);
+    terms = F.coeff(:,:,G.test);
+    f = body_force(G.P,F.ex,terms);
+    t = traction(G.P,boundary_normals(G),F.ex,terms);
+    for i=1:numel(G.sizes)
+        for p=1:numel(G.noise)
+            for k=1:G.repeats(p)
+                if G.noise(p)==0
+                    U = G.proposedU(:,:,i);
+                else
+                    U = solve_discrete(op,G,G.weights(:,i,p,k),f,t);
+                end
+                G.testCorrelation(:,:,i,p,k) = field_correlations(G,U);
             end
-            fprintf(fid,',%.16g',values(j,c));
         end
-        fprintf(1,'\n');
-        fprintf(fid,'\n');
+    end
+end
+
+function D = metrics_by_load(G,i,p)
+    % Columns are a_s, r_s, rho_x, rho_y, rho, rho_magnitude.
+    % The third dimension indexes independent noise realizations.
+    if i==0
+        D = [G.FEM.testMAE G.FEM.testRelativePercent G.FEM.testCorrelation];
+        return
+    end
+    D = nan(numel(G.test),6,G.repeats(p));
+    for k=1:G.repeats(p)
+        D(:,:,k) = [G.testMAE(:,i,p,k) G.testRelativePercent(:,i,p,k) ...
+                    G.testCorrelation(:,:,i,p,k)];
+    end
+end
+
+function S = descriptive_stats(X)
+    % Statistics over test loads after averaging repeated fits for each load.
+    % Missing component correlations remain undefined for that load.
+    S = nan(size(X,2),7);
+    for j=1:size(X,2)
+        x = X(:,j);
+        x = x(isfinite(x));
+        S(j,1) = numel(x);
+        if ~isempty(x)
+            S(j,[2 4 5 6]) = [mean(x) median(x) min(x) max(x)];
+        end
+        if numel(x)>1
+            S(j,3) = std(x,0);
+            S(j,7) = var(x,0);
+        end
+    end
+end
+
+function [profile,samples] = selected_profile(G,F,t)
+    % The same 121 points and interpolation rule as the Figure 5 profiles.
+    x = linspace(0,1,121)';
+    y = 0.5*ones(size(x));
+    W = display_interpolant(G,x',0.5);
+    A = displacement([x y],F.ex,F.coeff(:,:,G.test(t)));
+    V = [G.proposedU(:,t,1) G.proposedU(:,t,2) G.FEM.U(:,t)];
+    ux = W*V(1:2:end,:); uy = W*V(2:2:end,:);
+    ax = A(1:2:end); ay = A(2:2:end);
+    samples = [x y ax ay ux(:,1) uy(:,1) ux(:,2) uy(:,2) ux(:,3) uy(:,3)];
+    profile = component_correlations(repmat(ax,1,3),repmat(ay,1,3),ux,uy);
+end
+
+function [fid,guard] = csv_open(file,header)
+    fid = fopen(file,'wt');
+    assert(fid>=0,'Unable to open %s for writing.',file);
+    guard = onCleanup(@() fclose(fid));
+    fprintf(fid,'%s\n',header);
+end
+
+function csv_values(fid,prefix,x)
+    fprintf(fid,'%s',prefix);
+    fprintf(fid,',%.17g',x);
+    fprintf(fid,'\n');
+end
+
+function main = write_statistics(R,root,extra)
+    % Keep the command window short. Full data go to the appendix files.
+    keys = 'Family,TargetN,N,Method,TrainingSize,NoisePct';
+    names = {'MAE','RelativeL2Pct','PearsonX','PearsonY','MeanXY','PearsonMagnitude'};
+    measures = strjoin(names,',');
+    mainHeader = [keys ',ValidTests,MAE,MeanRelativeL2Pct,MeanRho,SDRho,' ...
+        'TestIndex,PolynomialID,TestMAE,TestRelativeL2Pct,TestRho'];
+    [fm,c1] = csv_open(fullfile(root,'main_results.csv'),mainHeader); %#ok<NASGU>
+    [fr,c2] = csv_open(fullfile(extra,'test_metrics.csv'), ...
+        [keys ',Repeat,TestIndex,PolynomialID,' measures]); %#ok<NASGU>
+    [fl,c3] = csv_open(fullfile(extra,'test_means.csv'), ...
+        [keys ',Repeats,TestIndex,PolynomialID,' measures]); %#ok<NASGU>
+    [fs,c4] = csv_open(fullfile(extra,'statistics.csv'), ...
+        [keys ',Repeats,Measure,ValidTests,Mean,SampleSD,Median,Minimum,Maximum,SampleVariance']); %#ok<NASGU>
+    [ft,c5] = csv_open(fullfile(extra,'selected_test.csv'), ...
+        [keys ',Repeat,TestIndex,PolynomialID,' measures]); %#ok<NASGU>
+    [fw,c6] = csv_open(fullfile(extra,'weight_deviations.csv'), ...
+        [keys ',Repeats,MSE_V,MSE_A,MRD_V_Pct,MRD_A_Pct']); %#ok<NASGU>
+    [fp,c7] = csv_open(fullfile(extra,'selected_profile.csv'), ...
+        [keys ',TestIndex,PolynomialID,Points,PearsonX,PearsonY,MeanXY,PearsonMagnitude']); %#ok<NASGU>
+    [fx,c8] = csv_open(fullfile(extra,'profile_samples.csv'), ...
+        ['Family,TargetN,N,TestIndex,PolynomialID,x,y,ExactX,ExactY,' ...
+         'Proposed30X,Proposed30Y,Proposed50X,Proposed50Y,FEMX,FEMY']); %#ok<NASGU>
+    t = R.testIndex;
+    main = struct('header',mainHeader,'family',{{}},'method',{{}},'values',[]);
+    row = 0;
+    for k = 1:size(R.mesh,1)
+        for level = 1:2
+            G = R.mesh{k,level};
+            base = sprintf('%s,%d,%d',G.shapeName,G.Nrequested,G.N);
+            [P,Q] = selected_profile(G,R.fields,t);
+            line = sprintf('%s,%d,%d',base,t,G.test(t));
+            for j=1:size(Q,1), csv_values(fx,line,Q(j,:)); end
+            for i = [1:numel(G.sizes) 0]
+                if i==0
+                    method = 'FEM'; m = 0; cols = 1;
+                else
+                    method = 'Proposed'; m = G.sizes(i); cols = 1:numel(G.noise);
+                end
+                for p = cols
+                    noise = G.noise(p);
+                    key = sprintf('%s,%s,%d,%d',base,method,m,noise);
+                    D = metrics_by_load(G,i,p);
+                    nr = size(D,3);
+                    % An undefined repeat leaves this load undefined for that metric.
+                    avg = mean(D,3);
+                    S = descriptive_stats(avg);
+                    for j = 1:numel(names)
+                        csv_values(fs,sprintf('%s,%d,%s',key,nr,names{j}),S(j,:));
+                    end
+                    for s = 1:numel(G.test)
+                        csv_values(fl,key,[nr s G.test(s) avg(s,:)]);
+                        for r=1:nr
+                            csv_values(fr,key,[r s G.test(s) D(s,:,r)]);
+                        end
+                    end
+                    % Match the legacy selected-test tables at positive noise.
+                    csv_values(ft,key,[1 t G.test(t) D(t,:,1)]);
+                    if i>0
+                        csv_values(fw,key,[nr G.MSEV(i,p) G.MSEA(i,p) ...
+                            G.MAPEV(i,p) G.MAPEA(i,p)]);
+                    end
+                    if noise==0
+                        ix=i; if i==0, ix=3; end
+                        csv_values(fp,key,[t G.test(t) size(Q,1) P(ix,:)]);
+                        if m==50 || i==0
+                            z = [S(5,1) S(1,2) S(2,2) S(5,2) S(5,3) ...
+                                 t G.test(t) avg(t,1) avg(t,2) avg(t,5)];
+                            csv_values(fm,key,z);
+                            row=row+1;
+                            main.family{row,1} = G.shapeName;
+                            main.method{row,1} = method;
+                            main.values(row,:) = [G.Nrequested G.N m noise z];
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+function print_main(M,t)
+    % Print one table for m=50 without noise and for FEM on the same mesh.
+    fprintf('\nInterior vertices | 20 test loads | Proposed m=50, noise 0%% | FEM\n');
+    fprintf('Rho = (Pearson X + Pearson Y)/2. SD is over valid test loads. Selected test %d.\n',t);
+    fprintf('%-10s %7s %-9s %11s %11s %14s %11s %5s %14s\n', ...
+        'Family','N','Method','MAE','MRE (%)','Mean rho','SD rho','Valid','Test rho');
+    for j=1:size(M.values,1)
+        x = M.values(j,:);
+        fprintf('%-10s %7d %-9s %11.5g %11.5g %14.11f %11.4g %5d %14.11f\n', ...
+            M.family{j},x(2),M.method{j},x(6),x(7),x(8),x(9),x(5),x(14));
+    end
+end
+
+function save_review_bundle(R,root,extra)
+    % Only compact outputs are needed to update the paper.
+    file = fullfile(extra,'run_info.txt');
+    fid = fopen(file,'wt');
+    assert(fid>=0,'Cannot write the run information.');
+    guard = onCleanup(@() fclose(fid));
+    fprintf(fid,'Mesh mode %s. Targets %d and %d. Seed 42. Test index %d.\n', ...
+        R.meshMode,R.counts(1),R.counts(2),R.testIndex);
+    fprintf(fid,'Runtime %s. Test polynomial IDs in order:',version);
+    fprintf(fid,' %d',R.fields.test);
+    fprintf(fid,'\nTraining polynomial IDs in order:');
+    fprintf(fid,' %d',R.fields.train);
+    fprintf(fid,'\nFEM uses TrainingSize=0 and NoisePct=0 as labels only.\n');
+    fprintf(fid,'Test metrics use strictly interior vertices. RelativeL2Pct is a ratio of field norms.\n');
+    fprintf(fid,'MeanXY is the mean of the two signed Pearson correlations within a test.\n');
+    fprintf(fid,'NaN indicates an undefined correlation. The mean of the repeats requires all repeats.\n');
+    fprintf(fid,'Sample SD and sample variance use the valid test count minus one.\n');
+    fprintf(fid,'Test means average repeats first. The selected-test CSV uses the first repeat.\n');
+    fprintf(fid,'Profiles are separate. They use 121 points on y=0.5 with P1/Q1 interpolation.\n');
+    clear guard
+    files = {'main_results.csv'};
+    names = {'mesh_properties.csv','mean_absolute_error.csv','mean_relative_error_percent.csv', ...
+        'selected_test_mean_absolute_error.csv','selected_test_relative_error_percent.csv', ...
+        'statistics.csv','test_means.csv','test_metrics.csv','selected_test.csv', ...
+        'weight_deviations.csv','selected_profile.csv','profile_samples.csv','run_info.txt'};
+    for j=1:numel(names), files{end+1}=fullfile('appendix',names{j}); end %#ok<AGROW>
+    try
+        archive = [tempname(root) '.zip'];
+        zip(archive,files,root);
+        movefile(archive,fullfile(root,'paper_update.zip'),'f');
+    catch err
+        warning('Could not create paper_update.zip. All CSV files are available. %s',err.message);
+    end
+end
+
+function verify_correlations()
+    x = (1:5)'; y = x.^2;
+    C = component_correlations([x x],[y y],[3*x+4 -x],[2*y y]);
+    assert(max(abs(C(1,1:3)-1))<1e-12 && abs(C(2,3))<1e-12);
+    B = component_correlations(x,y,ones(size(x)),y);
+    assert(isnan(B(1)) && isnan(B(3)) && abs(B(2)-1)<1e-12);
+    S = descriptive_stats([1 2;3 nan;5 4]);
+    assert(S(1,2)==3 && S(1,3)==2 && S(2,1)==2 && S(2,7)==2);
+end
+
+function plot_coarse_meshes(fig,R,scale)
+    % Plot only edges from the original cell boundaries.
+    for k=1:4
+        G=R.mesh{k,1};
+        ax=axes('Parent',fig,'Position',[0.025+(k-1)*0.249 0.12 0.205 0.74]);
+        X=reshape(G.P(G.E(:),1),[],2);
+        Y=reshape(G.P(G.E(:),2),[],2);
+        sep=nan(size(X,1),1);
+        plot(ax,reshape([X sep]',[],1),reshape([Y sep]',[],1), ...
+            'Color',[.12 .30 .46],'LineWidth',.75*scale);
+        hold(ax,'on');
+        plot(ax,G.P(G.D,1),G.P(G.D,2),'r.','MarkerSize',12*scale);
+        set(ax,'DataAspectRatio',[1 1 1],'XTick',[0 1],'YTick',[0 1], ...
+            'XLim',[-.04 1.04],'YLim',[-.04 1.04],'Box','on','FontSize',10*scale);
+        title(ax,sprintf('%s  (N = %d)',G.shapeName,G.N),'FontSize',12*scale);
     end
 end
 
@@ -1231,14 +1476,18 @@ function plot_results(R,opts)
     for k = 0:numel(R.families)
         if k==0
             folder = opts.outputDir;
-            list = 0;
+            list = [-1 0];
         else
             folder = fullfile(opts.outputDir,lower(R.families{k}));
             if ~exist(folder,'dir'), mkdir(folder); end
             list = 1:6;
         end
         for num = list
-            if num==0
+            if num==-1
+                name = 'coarse_meshes';
+                titleText = 'Coarse meshes';
+                wh = [1320 360];
+            elseif num==0
                 name = 'comparison_all_meshes';
                 titleText = 'Displacement errors for all meshes';
                 wh = [1350 1060];
@@ -1251,8 +1500,13 @@ function plot_results(R,opts)
             end
             destination = fullfile(folder,name);
             try
-                [fig,scale] = new_window(titleText,wh,opts);
-                if num==0
+                local = opts;
+                local.showFigures = opts.showFigures && (num==-1 || num==5);
+                fig = [];
+                [fig,scale] = new_window(titleText,wh,local);
+                if num==-1
+                    plot_coarse_meshes(fig,R,scale);
+                elseif num==0
                     plot_overview(fig,R.summary,scale);
                 elseif num==1
                     plot_weights(fig,R.mesh(k,:),scale);
@@ -1265,11 +1519,11 @@ function plot_results(R,opts)
                 end
                 drawnow;
                 export_figure(fig,destination,opts);
-                if ~opts.showFigures, close(fig); end
+                if ~local.showFigures, close(fig); end
             catch err
                 failures{end+1} = destination; %#ok<AGROW>
                 warning('Unable to export %s. %s',destination,err.message);
-                if ~opts.showFigures && exist('fig','var') && ishandle(fig), close(fig); end
+                if ~isempty(fig) && ishandle(fig), close(fig); end
             end
         end
     end
@@ -1338,10 +1592,14 @@ function plot_selected_test_errors(fig,pair,index,scale)
         isRelative = mod(row,2)==0;
         G = pair{level};
         P = G.P(G.interior,:);
-        annotation(fig,'textbox',[0.01 yPos(row)+0.057 0.17 0.055], ...
-            'String',sprintf('N = %d\n%s',G.N,labels{row}), ...
-            'EdgeColor','none','FontSize',10*scale, ...
-            'FontWeight','bold','HorizontalAlignment','center');
+        rowText = {sprintf('N = %d',G.N),labels{row}};
+        for ln=1:2
+            yLabel = yPos(row)+0.086-0.022*(ln-1);
+            annotation(fig,'textbox',[0.008 yLabel 0.164 0.024], ...
+                'String',rowText{ln},'FitBoxToText','off','EdgeColor','none', ...
+                'FontSize',9.5*scale,'FontWeight','bold', ...
+                'HorizontalAlignment','center','VerticalAlignment','middle');
+        end
         for method = 1:3
             if isRelative
                 values = relError{level,method};
@@ -1370,7 +1628,7 @@ function plot_selected_test_errors(fig,pair,index,scale)
     end
 
     % Separate colorbars for absolute and relative errors; limits are shared
-    % across both mesh resolutions and all three numerical methods.
+    % between resolutions for all three numerical methods.
     limits = [max(absMax,eps) max(relMax,eps)];
     barLeft = [0.19 0.57];
     barLabels = {'Absolute error (displacement units)', ...
@@ -1381,10 +1639,15 @@ function plot_selected_test_errors(fig,pair,index,scale)
             'Visible','off','CLim',[0 limits(group)]);
         cb = colorbar(barAx,'Location','southoutside');
         set(cb,'Units','normalized', ...
-            'Position',[barLeft(group) 0.069 0.29 0.014], ...
-            'Ticks',linspace(0,limits(group),5),'FontSize',9*scale);
-        cb.Label.String = barLabels{group};
-        cb.Label.FontSize = 10*scale;
+            'Position',[barLeft(group) 0.069 0.29 0.014],'FontSize',9*scale);
+        if exist('OCTAVE_VERSION','builtin')
+            set(cb,'XTick',linspace(0,limits(group),5));
+            xlabel(cb,barLabels{group},'FontSize',10*scale);
+        else
+            set(cb,'Ticks',linspace(0,limits(group),5));
+            cb.Label.String = barLabels{group};
+            cb.Label.FontSize = 10*scale;
+        end
     end
     annotation(fig,'textbox',[0.19 0.012 0.72 0.026], ...
         'String','Gray crosses indicate undefined pointwise relative errors.', ...
@@ -1671,7 +1934,8 @@ end
 function plot_displacements(fig,pair,F,index,scale)
     % Use the continuous polynomial itself for the analytical column.
     % Nodal solutions are sampled via the actual P1/Q1 connectivity for
-    % display only. No display interpolation enters the error calculation.
+    % display and the separate centerline comparison. All field scores
+    % use original interior values only.
     x = linspace(0,1,121);
     [X,Y] = meshgrid(x,x);
     testID = F.test(index);
@@ -1802,10 +2066,11 @@ function plot_displacements(fig,pair,F,index,scale)
     end
 end
 
-function W = display_interpolant(G,x)
+function W = display_interpolant(G,x,y)
     % Locate each display point in an original cell. On a shared edge both
     % cells give the same linear trace. Invert the Q1 map by Newton steps.
-    [X,Y] = meshgrid(x,x);
+    if nargin<3, y=x; end
+    [X,Y] = meshgrid(x,y);
     P = [X(:) Y(:)];
     n = size(P,1);
     done = false(n,1);
@@ -1816,8 +2081,9 @@ function W = display_interpolant(G,x)
         v = G.T{k};
         Q = G.P(v,:);
         col = find(x>=min(Q(:,1))-tol & x<=max(Q(:,1))+tol);
-        row = find(x>=min(Q(:,2))-tol & x<=max(Q(:,2))+tol);
-        idx = bsxfun(@plus,row(:),numel(x)*(col(:)'-1));
+        row = find(y>=min(Q(:,2))-tol & y<=max(Q(:,2))+tol);
+        if isempty(col) || isempty(row), continue; end
+        idx = bsxfun(@plus,row(:),numel(y)*(col(:)'-1));
         idx = idx(:);
         idx = idx(~done(idx));
         if isempty(idx), continue; end
